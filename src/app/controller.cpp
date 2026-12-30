@@ -27,16 +27,24 @@
 #include <QClipboard>
 #include <QCursor>
 #include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFormLayout>
+#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QKeySequenceEdit>
+#include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPainter>
+#include <QPushButton>
 #include <QScreen>
+#include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QSystemTrayIcon>
 #include <QUrl>
@@ -597,6 +605,7 @@ void Controller::savePinInteractive(const QUuid &id)
     // The dialog adds the suffix itself, so it asks about the file that is really replaced.
     const QString png = QStringLiteral("PNG 图片 (*.png)");
     const QString jpeg = QStringLiteral("JPEG 图片 (*.jpg)");
+    const PinsAside aside(this);  // first: a manage window that steps aside may be replaced meanwhile
     QFileDialog dialog(dialogParent(), QStringLiteral("另存为"));
     dialog.setAcceptMode(QFileDialog::AcceptSave);
     dialog.setNameFilters({png, jpeg, QStringLiteral("所有文件 (*)")});
@@ -605,7 +614,6 @@ void Controller::savePinInteractive(const QUuid &id)
         dialog.setDefaultSuffix(filter == jpeg ? QStringLiteral("jpg") : QStringLiteral("png"));
     });
     dialog.selectFile(suggested);
-    const PinsAside aside(this);
     if (dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty())
         return;
     const QString path = dialog.selectedFiles().constFirst();
@@ -1041,6 +1049,9 @@ void Controller::buildTray()
             scheduleSave();
     });
     options->addAction(QStringLiteral("清除本地会话…"), this, &Controller::clearSessionInteractive);
+#ifdef Q_OS_WIN
+    options->addAction(QStringLiteral("全局热键…"), this, &Controller::configureHotkeysInteractive);
+#endif
 
     m_trayMenu->addAction(QStringLiteral("退出"), this, &Controller::quitInteractive);
 
@@ -1265,31 +1276,43 @@ void Controller::leaveScreen(const QScreen *gone)
 void Controller::setupHotkeys()
 {
 #ifdef Q_OS_WIN
+    delete m_hotkeys;
+    m_hotkeys = nullptr;
+    m_hotkeyResults.clear();
+
     // Off by default. Nothing is registered until the user names a key, and a key that is
     // already taken (for example by SETUNA2) is reported instead of fought over.
-    const QString capture = m_settings.value(QStringLiteral("hotkeys/capture")).toString();
-    const QString toggle = m_settings.value(QStringLiteral("hotkeys/toggle")).toString();
-    if (capture.isEmpty() && toggle.isEmpty())
+    const QList<ShortcutAction> actions = defaultShortcutActions();
+    bool any = false;
+    for (const ShortcutAction &action : actions) {
+        if (!m_settings.value(QStringLiteral("hotkeys/") + action.id).toString().trimmed().isEmpty()) {
+            any = true;
+            break;
+        }
+    }
+    if (!any)
         return;
     m_hotkeys = new WinHotkeys(this);
-    connect(m_hotkeys, &WinHotkeys::triggered, this, [this](const QString &action) {
-        if (action == QLatin1String("capture")) {
-            QString why;
-            beginCapture(defaultMode(), 0, &why);
-        } else if (action == QLatin1String("toggle")) {
-            m_pins->toggleAllHidden();
-        }
-    });
-    auto ask = [this](const QString &action, const QString &description, const QString &keys) {
+    connect(m_hotkeys, &WinHotkeys::triggered, this, &Controller::onShortcut);
+    QHash<QString, QString> claimedBy;
+    for (const ShortcutAction &action : actions) {
+        const QString keys = m_settings.value(QStringLiteral("hotkeys/") + action.id).toString().trimmed();
         if (keys.isEmpty())
-            return;
-        HotkeyResult result{description, keys, {}};
-        if (!m_hotkeys->registerHotkey(action, QKeySequence(keys), &result.error))
+            continue;
+        const QKeySequence parsed(keys, QKeySequence::PortableText);
+        const QString normalized = parsed.toString(QKeySequence::PortableText);
+        HotkeyResult result{action.description, keys, {}};
+        if (!normalized.isEmpty() && claimedBy.contains(normalized)) {
+            result.error = QStringLiteral("%1 已在本程序中绑定给“%2”").arg(keys, claimedBy.value(normalized));
             notify(result.error, true);
+        } else {
+            if (!normalized.isEmpty())
+                claimedBy.insert(normalized, action.description);
+            if (!m_hotkeys->registerHotkey(action.id, parsed, &result.error))
+                notify(result.error, true);
+        }
         m_hotkeyResults.append(result);
-    };
-    ask(QStringLiteral("capture"), QStringLiteral("截图"), capture);
-    ask(QStringLiteral("toggle"), QStringLiteral("显隐"), toggle);
+    }
 #endif
 #ifdef Q_OS_LINUX
     // The desktop keeps the bindings: the defaults are only what it is asked for the first
@@ -1304,6 +1327,126 @@ void Controller::setupHotkeys()
         refreshPanelStatus();
     });
     m_portalShortcuts->start(shortcutActions());
+#endif
+}
+
+void Controller::configureHotkeysInteractive()
+{
+#ifdef Q_OS_WIN
+    if (m_dialogs > 0)
+        return;
+    const PinsAside aside(this);
+    const QList<ShortcutAction> actions = defaultShortcutActions();
+    QDialog dialog(dialogParent());
+    dialog.setWindowTitle(QStringLiteral("PinDesk · 全局热键"));
+    dialog.setMinimumWidth(420);
+
+    auto *form = new QFormLayout(&dialog);
+    auto *hint = new QLabel(QStringLiteral("留空表示不启用该热键。保存后立即生效，也可以在注册表 %1\\hotkeys 中编辑。").arg(platform::settingsLocation()));
+    hint->setWordWrap(true);
+    form->addRow(hint);
+
+    auto *conflictHint = new QLabel;
+    conflictHint->setWordWrap(true);
+    conflictHint->hide();
+    form->addRow(conflictHint);
+    const auto tell = [&dialog, conflictHint](const QString &text) {
+        conflictHint->setText(text);
+        conflictHint->setVisible(!text.isEmpty());
+        dialog.adjustSize();  // room for all of its lines
+    };
+
+    QList<QKeySequenceEdit *> edits;
+    QHash<QString, QString> seen;
+    QStringList dupNotes;
+    for (const ShortcutAction &action : actions) {
+        auto *row = new QHBoxLayout;
+        auto *edit = new QKeySequenceEdit;
+        edit->setMaximumSequenceLength(1);
+        const QString current = m_settings.value(QStringLiteral("hotkeys/") + action.id).toString().trimmed();
+        if (!current.isEmpty()) {
+            const QKeySequence parsed(current, QKeySequence::PortableText);
+            const QString normalized = parsed.toString(QKeySequence::PortableText);
+            if (!normalized.isEmpty() && seen.contains(normalized)) {
+                dupNotes.append(QStringLiteral("检测到重复按键 %1，已保留“%2”并清空重复项").arg(normalized, seen.value(normalized)));
+            } else {
+                if (!normalized.isEmpty())
+                    seen.insert(normalized, action.description);
+                edit->setKeySequence(parsed);
+            }
+        }
+        auto *clearButton = new QPushButton(QStringLiteral("清除"));
+        connect(clearButton, &QPushButton::clicked, edit, &QKeySequenceEdit::clear);
+        row->addWidget(edit, 1);
+        row->addWidget(clearButton);
+        form->addRow(action.description + QStringLiteral("："), row);
+        edits.append(edit);
+    }
+    if (!dupNotes.isEmpty())
+        tell(dupNotes.join(QLatin1Char('\n')));
+    for (int i = 0; i < edits.size(); ++i) {
+        connect(edits.at(i), &QKeySequenceEdit::keySequenceChanged, &dialog, [i, &actions, &edits, tell](const QKeySequence &seq) {
+            if (seq.isEmpty())
+                return;
+            QStringList cleared;
+            for (int j = 0; j < edits.size(); ++j) {
+                if (j == i || edits.at(j)->keySequence() != seq)
+                    continue;
+                const QSignalBlocker blocker(edits.at(j));
+                edits.at(j)->clear();
+                cleared.append(actions.at(j).description);
+            }
+            if (!cleared.isEmpty()) {
+                tell(QStringLiteral("已将 %1 从“%2”改绑到“%3”（点“取消”可还原）")
+                         .arg(seq.toString(QKeySequence::PortableText), cleared.join(QStringLiteral("、")), actions.at(i).description));
+            }
+        });
+    }
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("保存"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+    auto *defaultsButton = buttons->addButton(QStringLiteral("填入推荐键"), QDialogButtonBox::ResetRole);
+    connect(defaultsButton, &QPushButton::clicked, &dialog, [&actions, &edits, tell] {
+        for (int i = 0; i < actions.size(); ++i) {
+            const QSignalBlocker blocker(edits.at(i));
+            edits.at(i)->setKeySequence(QKeySequence(actions.at(i).defaultKeys, QKeySequence::PortableText));
+        }
+        tell({});
+    });
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&actions, &edits, &dialog, tell] {
+        QStringList problems;
+        for (int i = 0; i < edits.size(); ++i) {
+            const QString problem = edits.at(i)->keySequence().isEmpty() ? QString() : globalKeyProblem(edits.at(i)->keySequence());
+            if (!problem.isEmpty())
+                problems.append(actions.at(i).description + QStringLiteral("：") + problem);
+        }
+        if (problems.isEmpty())
+            dialog.accept();
+        else
+            tell(problems.join(QLatin1Char('\n')));
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    form->addRow(buttons);
+
+    // Release active hotkeys while the user records new ones so pressing a bound key does not fire it.
+    delete m_hotkeys;
+    m_hotkeys = nullptr;
+    m_hotkeyResults.clear();
+
+    if (dialog.exec() == QDialog::Accepted) {
+        for (int i = 0; i < actions.size(); ++i) {
+            const QString key = QStringLiteral("hotkeys/") + actions.at(i).id;
+            const QString seq = edits.at(i)->keySequence().toString(QKeySequence::PortableText).trimmed();
+            if (seq.isEmpty())
+                m_settings.remove(key);
+            else
+                m_settings.setValue(key, seq);
+        }
+        m_settings.sync();
+    }
+    setupHotkeys();
+    refreshPanelStatus();
 #endif
 }
 
@@ -1413,6 +1556,10 @@ void Controller::reloadIntegration()
     // KWin may allow the direct capture now, and the desktop knows whose shortcuts these are.
     m_kwinAuthorized = -1;
     m_toldAboutAuthorization = false;
+#ifdef Q_OS_WIN
+    m_settings.sync();
+    setupHotkeys();
+#endif
 #ifdef Q_OS_LINUX
     if (m_portalShortcuts) {
         m_portalShortcuts->stop();
@@ -1767,10 +1914,10 @@ QString Controller::doctorText() const
     lines.append(QStringLiteral("托盘：%1").arg(m_tray ? QStringLiteral("有") : QStringLiteral("没有（用 manage 命令打开管理窗口）")));
     lines.append(QStringLiteral("快捷键：%1").arg(shortcutStatusText()));
     const QString entry = d.value(QStringLiteral("desktopEntry")).toString();
-    if (!platform::desktopEntryPath().isEmpty()) {
+    if (!platform::desktopEntryPath().isEmpty())
         lines.append(QStringLiteral("启动器条目：%1").arg(entry.isEmpty() ? QStringLiteral("没有（运行 pindesk install）") : entry));
+    if (!platform::autostartEntryPath().isEmpty())
         lines.append(QStringLiteral("登录时自动启动：%1").arg(d.value(QStringLiteral("autostart")).toBool() ? QStringLiteral("是") : QStringLiteral("否")));
-    }
     lines.append(QStringLiteral("恢复未关闭的贴图：%1（%2）")
                      .arg(!restoreEnabled()        ? QStringLiteral("关")
                               : m_skipSaveThisRun ? QStringLiteral("开，但本次运行不保存")

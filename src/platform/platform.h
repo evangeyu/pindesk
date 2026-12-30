@@ -41,7 +41,8 @@ QString shortcutStatus();
 // The name under which the desktop knows this program (its launcher entry without ".desktop").
 QString desktopId();
 
-// Linux: a launcher entry for the running executable in the user's applications folder.
+// A launcher entry for the running executable: in the user's applications folder on Linux, a
+// Start menu shortcut on Windows.
 // On KDE it is also what authorises direct per-screen capture through KWin, and it is
 // what lets the desktop file the global shortcuts under this program's name.
 QString desktopEntryPath();
@@ -50,7 +51,8 @@ bool uninstallDesktopEntry(QString *message);
 // The entry the desktop would use: the user's own or one installed by a package. Empty when none.
 QString installedDesktopEntry();
 
-// Linux: start with the desktop session (an entry in the user's autostart folder).
+// Start with the desktop session: an entry in the user's autostart folder on Linux, a value under
+// the user's Run key in the registry on Windows.
 QString autostartEntryPath();
 bool autostartEnabled();
 bool setAutostart(bool on, QString *message);
@@ -58,5 +60,12 @@ bool setAutostart(bool on, QString *message);
 // Removes the key bindings the desktop saved for this program (KDE). Call after the
 // main process has exited; true when nothing is left.
 bool forgetDesktopShortcuts(QString *message);
+
+// Where QSettings stores preferences (a file path, or a registry path on Windows).
+QString settingsLocation();
+bool hasSavedSettings();
+// Why they cannot be looked at or removed; empty when they can, or when there are none.
+QString savedSettingsProblem();
+bool removeSavedSettings(QString *error = nullptr);  // true when nothing is left
 
 }  // namespace pd::platform

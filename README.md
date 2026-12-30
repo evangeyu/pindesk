@@ -59,7 +59,7 @@ cpack -G DEB
 `/tmp` 之类谁都能写的路径不安全）。用的是装在别处的 Qt 时，加 `-DPINDESK_BUILD_RPATH=ON`。
 
 Windows：装好 Qt 6（MSVC 版）后 `cmake --preset windows-release`、`cmake --build --preset windows-release`，`cpack -G NSIS` 出安装包。
-**Windows 部分只写了代码，没有在 Windows 上编译或运行过**，见文末"没有验证的部分"。
+详细步骤见 [packaging/windows/README.md](packaging/windows/README.md)；验证到什么程度见文末"没有验证的部分"。
 
 ## 安装和快捷键（KDE Plasma Wayland）
 
@@ -108,6 +108,9 @@ build/linux-release/pindesk uninstall
 只按文件名删程序自己写的那些，目录里有别的文件就留下（目录是指向别处的链接时也一样）。
 另一个图形会话里的 PinDesk 还在用会话目录，或者设置、数据目录有一处没有权限查看时，两样都不删，并说明原因。
 
+Windows 上同样用 `install` / `uninstall`：启动器条目是开始菜单里的快捷方式，自动启动写在当前用户的注册表里。
+全局热键默认一个都不注册，在托盘"选项 → 全局热键…"里设置，保存后立即生效。
+
 只想要其中一步时：`install-desktop` / `uninstall-desktop` 只管启动器条目，直接运行 `pindesk` 只启动常驻进程
 （已有启动器条目时同样会注册快捷键）。
 
@@ -135,7 +138,7 @@ build/linux-release/pindesk uninstall
 
 管理窗口（托盘"管理贴图…"或 `manage`）：
 
-- 永远在贴图上面，贴图不用为它让开。在 KDE Wayland 上它和贴图是同一类窗口、高一层，所以没有任务栏条目，标题栏是它自己画的：
+- 在 KDE Wayland 上它永远在贴图上面，贴图不用为它让开。它和贴图是同一类窗口、高一层，所以没有任务栏条目，标题栏是它自己画的：
   拖标题栏移动（可以拖到另一块屏），拖右下角改大小，关闭按钮、Esc 或 Alt+F4 关掉它，贴图不受影响。
 - 在有鼠标或焦点的那块屏上打开。从它发起的截图结束或取消后，它回到原来的位置。
 - 新贴的、或在列表里双击的贴图如果有一半以上被它挡住，它会往旁边挪一点；双击隐藏着的贴图会让这一张重新显示。
@@ -214,7 +217,8 @@ python3 tests/desktop/run_nested.py --real-portal
 
 ## 没有验证的部分
 
-- **Windows**：`src/platform/windows/` 和 CMake 里的 Windows 分支没有编译过，也没有运行过。
+- **Windows**：0.2.0 加上现在的 Windows 集成部分（开始菜单、自启动、热键设置）在 Windows 上编译并实测过（MSVC 2022 + Qt 6.8.3）。
+  合入 0.3.0 之后还没有在 Windows 上重新编译和运行，只在 Linux 上用接口替身检查过类型，并跑过热键设置、自启动和设置删除的逻辑。
 - **X11**：没有运行过。
 - **真实 portal 的取图**：Portal 取图这条路是用一个模拟的 portal 服务测的（它返回嵌套 KWin 的整桌面图）；
   真实的 KDE portal 返回的图是否就是这个形状，没有确认。全局快捷键和应用身份登记则用真实的 portal 测过（见上）。

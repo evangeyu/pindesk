@@ -487,8 +487,10 @@ private slots:
         savedSession(dir, {a});
         const QString stem = imageOf(dir, a).chopped(4);
         QStringList others;
-        for (const char *ending : {"-copy.png", " (1).png", ".backup.png", ".jpg", ".PNG"})
+        for (const char *ending : {"-copy.png", " (1).png", ".backup.png", ".jpg"})
             others.append(stem + QLatin1String(ending));
+        if (!QFile::exists(stem + QStringLiteral(".PNG")))  // elsewhere this is the pin's own file
+            others.append(stem + QStringLiteral(".PNG"));
         const QFileInfo own(imageOf(dir, a));
         others.append(own.path() + QLatin1Char('/') + own.completeBaseName().toUpper().prepend(QLatin1Char('X')) + QStringLiteral(".png"));
         others.append(own.path() + QStringLiteral("/{") + own.completeBaseName() + QStringLiteral("}.png"));

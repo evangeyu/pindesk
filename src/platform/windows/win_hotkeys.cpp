@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include "platform/windows/win_hotkeys.h"
 
+#include "core/shortcut_spec.h"
 #include "platform/platform.h"
 
 #include <QCoreApplication>
@@ -34,16 +35,46 @@ bool toNative(const QKeySequence &sequence, UINT *modifiers, UINT *vk)
     if (mods & Qt::MetaModifier)
         m |= MOD_WIN;
     UINT code = 0;
-    if (key >= Qt::Key_A && key <= Qt::Key_Z)
+    if (key >= Qt::Key_A && key <= Qt::Key_Z) {
         code = UINT('A' + (key - Qt::Key_A));
-    else if (key >= Qt::Key_0 && key <= Qt::Key_9)
+    } else if (key >= Qt::Key_0 && key <= Qt::Key_9) {
         code = UINT('0' + (key - Qt::Key_0));
-    else if (key >= Qt::Key_F1 && key <= Qt::Key_F24)
+    } else if (key >= Qt::Key_F1 && key <= Qt::Key_F24) {
         code = UINT(VK_F1 + (key - Qt::Key_F1));
-    else if (key == Qt::Key_Print)
-        code = VK_SNAPSHOT;
-    else
-        return false;
+    } else {
+        switch (key) {
+        case Qt::Key_Print: code = VK_SNAPSHOT; break;
+        case Qt::Key_Space: code = VK_SPACE; break;
+        case Qt::Key_Escape: code = VK_ESCAPE; break;
+        case Qt::Key_Return:
+        case Qt::Key_Enter: code = VK_RETURN; break;
+        case Qt::Key_Tab: code = VK_TAB; break;
+        case Qt::Key_Backspace: code = VK_BACK; break;
+        case Qt::Key_Insert: code = VK_INSERT; break;
+        case Qt::Key_Delete: code = VK_DELETE; break;
+        case Qt::Key_Home: code = VK_HOME; break;
+        case Qt::Key_End: code = VK_END; break;
+        case Qt::Key_PageUp: code = VK_PRIOR; break;
+        case Qt::Key_PageDown: code = VK_NEXT; break;
+        case Qt::Key_Left: code = VK_LEFT; break;
+        case Qt::Key_Right: code = VK_RIGHT; break;
+        case Qt::Key_Up: code = VK_UP; break;
+        case Qt::Key_Down: code = VK_DOWN; break;
+        case Qt::Key_Pause: code = VK_PAUSE; break;
+        case Qt::Key_QuoteLeft: code = VK_OEM_3; break;
+        case Qt::Key_Minus: code = VK_OEM_MINUS; break;
+        case Qt::Key_Equal: code = VK_OEM_PLUS; break;
+        case Qt::Key_BracketLeft: code = VK_OEM_4; break;
+        case Qt::Key_BracketRight: code = VK_OEM_6; break;
+        case Qt::Key_Backslash: code = VK_OEM_5; break;
+        case Qt::Key_Semicolon: code = VK_OEM_1; break;
+        case Qt::Key_Apostrophe: code = VK_OEM_7; break;
+        case Qt::Key_Comma: code = VK_OEM_COMMA; break;
+        case Qt::Key_Period: code = VK_OEM_PERIOD; break;
+        case Qt::Key_Slash: code = VK_OEM_2; break;
+        default: return false;
+        }
+    }
     *modifiers = m;
     *vk = code;
     return true;
@@ -65,6 +96,11 @@ WinHotkeys::~WinHotkeys()
 
 bool WinHotkeys::registerHotkey(const QString &action, const QKeySequence &sequence, QString *error)
 {
+    if (const QString problem = globalKeyProblem(sequence); !problem.isEmpty()) {
+        if (error)
+            *error = problem;
+        return false;
+    }
     UINT modifiers = 0, vk = 0;
     if (!toNative(sequence, &modifiers, &vk)) {
         if (error)
@@ -110,12 +146,15 @@ namespace pd::platform {
 QString shortcutStatus()
 {
     QSettings settings;
-    const QString capture = settings.value(QStringLiteral("hotkeys/capture")).toString();
-    const QString toggle = settings.value(QStringLiteral("hotkeys/toggle")).toString();
-    if (capture.isEmpty() && toggle.isEmpty())
-        return QStringLiteral("未启用全局热键（在设置文件的 hotkeys/capture、hotkeys/toggle 中填写按键后生效）");
-    return QStringLiteral("设置里的全局热键：截图 %1，显隐 %2（常驻进程启动时注册；现在应答的不是常驻进程）").arg(capture.isEmpty() ? QStringLiteral("无") : capture,
-                                                       toggle.isEmpty() ? QStringLiteral("无") : toggle);
+    QStringList items;
+    for (const ShortcutAction &action : defaultShortcutActions()) {
+        const QString keys = settings.value(QStringLiteral("hotkeys/") + action.id).toString().trimmed();
+        if (!keys.isEmpty())
+            items.append(QStringLiteral("%1 %2").arg(action.description, keys));
+    }
+    if (items.isEmpty())
+        return QStringLiteral("未启用全局热键（可在托盘“选项 → 全局热键…”或注册表 %1\\hotkeys 中设置）").arg(settingsLocation());
+    return QStringLiteral("已配置的全局热键：%1（常驻进程启动时注册；现在应答的不是常驻进程）").arg(items.join(QStringLiteral("，")));
 }
 
 }  // namespace pd::platform

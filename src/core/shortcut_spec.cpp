@@ -85,6 +85,18 @@ QString xdgTrigger(const QString &portableKeys)
     return out.join(QLatin1Char('+'));
 }
 
+QString globalKeyProblem(const QKeySequence &keys)
+{
+    if (keys.count() != 1)
+        return QStringLiteral("全局热键只能是一次按下的组合");
+    const int key = keys[0].key();
+    if ((key >= Qt::Key_F1 && key <= Qt::Key_F35) || key == Qt::Key_Print || key == Qt::Key_Pause)
+        return {};
+    if (keys[0].keyboardModifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))
+        return {};
+    return QStringLiteral("%1 要加上 Ctrl、Alt 或 Win 键，否则它在别的程序里就不能用了").arg(keys.toString(QKeySequence::PortableText));
+}
+
 QString hotkeyReport(const QList<HotkeyResult> &results)
 {
     QStringList parts;

@@ -130,6 +130,7 @@ private:
     void refreshPanelStatus();
     void notify(const QString &text, bool warning = false);
     void setupHotkeys();
+    void configureHotkeysInteractive();
     QList<ShortcutAction> shortcutActions() const;
     void onShortcut(const QString &id);
     QString shortcutStatusText() const;

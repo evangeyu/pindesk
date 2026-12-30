@@ -16,13 +16,20 @@
 #include <QJsonObject>
 #include <QLockFile>
 #include <QProcess>
-#include <QSettings>
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QThread>
 #include <QTimer>
 
+#include <cstdio>
 #include <optional>
+#include <string>
+
+#ifdef Q_OS_WIN
+#include <io.h>
+#include <qt_windows.h>
+#include <shellapi.h>
+#endif
 
 #ifndef PINDESK_VERSION
 #define PINDESK_VERSION "0.0.0"
@@ -30,12 +37,121 @@
 
 namespace {
 
+#ifdef Q_OS_WIN
+bool g_attachedConsole = false;
+
+bool validStdHandle(DWORD id)
+{
+    const HANDLE handle = GetStdHandle(id);
+    return handle && handle != INVALID_HANDLE_VALUE && GetFileType(handle) != FILE_TYPE_UNKNOWN;
+}
+
+void attachParentConsoleIfNeeded()
+{
+    const bool hasOut = validStdHandle(STD_OUTPUT_HANDLE);
+    const bool hasErr = validStdHandle(STD_ERROR_HANDLE);
+    if (hasOut && hasErr)
+        return;
+    if (!AttachConsole(ATTACH_PARENT_PROCESS))
+        return;
+    g_attachedConsole = true;
+    FILE *dummy = nullptr;
+    if (!hasOut)
+        freopen_s(&dummy, "CONOUT$", "w", stdout);
+    if (!hasErr)
+        freopen_s(&dummy, "CONOUT$", "w", stderr);
+}
+
+void detachParentConsole()
+{
+    if (!g_attachedConsole)
+        return;
+    std::fflush(stdout);
+    std::fflush(stderr);
+    FILE *dummy = nullptr;
+    freopen_s(&dummy, "NUL", "w", stdout);
+    freopen_s(&dummy, "NUL", "w", stderr);
+    FreeConsole();
+    g_attachedConsole = false;
+}
+
+QStringList commandLineArguments(int, char **)
+{
+    QStringList args;
+    int wargc = 0;
+    LPWSTR *wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
+    if (wargv) {
+        for (int i = 1; i < wargc; ++i)
+            args.append(QString::fromWCharArray(wargv[i]));
+        LocalFree(wargv);
+    }
+    return args;
+}
+
+void writeStream(FILE *stream, const QString &text)
+{
+    if (text.isEmpty())
+        return;
+    const int fd = _fileno(stream);
+    const HANDLE handle = fd >= 0 ? reinterpret_cast<HANDLE>(_get_osfhandle(fd)) : INVALID_HANDLE_VALUE;
+    // GetConsoleMode requires GENERIC_READ, which "CONOUT$" opened with "w" lacks.
+    // Checking FILE_TYPE_CHAR and letting WriteConsoleW confirm works for both inherited and reattached consoles.
+    if (handle != INVALID_HANDLE_VALUE && GetFileType(handle) == FILE_TYPE_CHAR) {
+        const auto *data = reinterpret_cast<const wchar_t *>(text.utf16());
+        DWORD remaining = DWORD(text.size());
+        bool wroteConsole = false;
+        while (remaining > 0) {
+            const DWORD chunk = qMin<DWORD>(remaining, 16384);
+            DWORD written = 0;
+            if (!WriteConsoleW(handle, data, chunk, &written, nullptr))
+                break;
+            wroteConsole = true;
+            data += written;
+            remaining -= written;
+        }
+        if (wroteConsole)
+            return;
+    }
+    const QByteArray bytes = text.toUtf8();
+    std::fwrite(bytes.constData(), 1, size_t(bytes.size()), stream);
+    std::fflush(stream);
+}
+#else
+void attachParentConsoleIfNeeded() {}
+void detachParentConsole() {}
+
+QStringList commandLineArguments(int argc, char **argv)
+{
+    QStringList args;
+    for (int i = 1; i < argc; ++i)
+        args.append(QString::fromLocal8Bit(argv[i]));
+    return args;
+}
+
+void writeStream(FILE *stream, const QString &text)
+{
+    if (text.isEmpty())
+        return;
+    QTextStream(stream) << text << Qt::flush;
+}
+#endif
+
+void outLine(const QString &text)
+{
+    writeStream(stdout, text + QLatin1Char('\n'));
+}
+
+void errLine(const QString &text)
+{
+    writeStream(stderr, text + QLatin1Char('\n'));
+}
+
 void print(const pd::ipc::Reply &reply)
 {
     if (!reply.out.isEmpty())
-        QTextStream(stdout) << reply.out << Qt::endl;
+        outLine(reply.out);
     if (!reply.err.isEmpty())
-        QTextStream(stderr) << reply.err << Qt::endl;
+        errLine(reply.err);
 }
 
 void setIdentity()
@@ -52,47 +168,75 @@ QJsonObject doctorOfMainProcess(const QString &cwd, int timeoutMs)
     return reply.delivered ? QJsonDocument::fromJson(reply.out.toUtf8()).object() : QJsonObject();
 }
 
+bool startDaemonDetached(QString *error)
+{
+#ifdef Q_OS_WIN
+    const QString exe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+    QString cmdLine = QStringLiteral("\"%1\" background").arg(exe);
+    std::wstring wide = cmdLine.toStdWString();
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    // bInheritHandles = FALSE prevents the background daemon from holding open a caller's stdout/stderr pipes.
+    if (!CreateProcessW(nullptr, wide.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, nullptr, nullptr, &si,
+                        &pi)) {
+        if (error)
+            *error = QStringLiteral("错误码 %1").arg(GetLastError());
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+#else
+    QProcess daemon;
+    daemon.setProgram(QCoreApplication::applicationFilePath());
+    daemon.setArguments({QStringLiteral("background")});
+    daemon.setStandardInputFile(QProcess::nullDevice());
+    daemon.setStandardOutputFile(QProcess::nullDevice());
+    daemon.setStandardErrorFile(QProcess::nullDevice());
+    if (!daemon.startDetached()) {
+        if (error)
+            *error = daemon.errorString();
+        return false;
+    }
+    return true;
+#endif
+}
+
 // Launcher entry, start at login, and a running main process: everything in one go.
 int runInstall(const pd::Command &command, const QString &cwd)
 {
-    QTextStream out(stdout);
-    QTextStream err(stderr);
     QString message;
     if (!pd::platform::installDesktopEntry(&message)) {
-        err << message << Qt::endl;
+        errLine(message);
         return 1;
     }
-    out << QStringLiteral("已安装启动器条目：%1").arg(pd::platform::desktopEntryPath()) << Qt::endl;
+    outLine(QStringLiteral("已安装启动器条目：%1").arg(QDir::toNativeSeparators(pd::platform::desktopEntryPath())));
 
     int code = 0;
     if (command.noAutostart) {
         if (pd::platform::autostartEnabled())
-            out << QStringLiteral("登录时自动启动：保持已有设置（%1）").arg(pd::platform::autostartEntryPath()) << Qt::endl;
+            outLine(QStringLiteral("登录时自动启动：保持已有设置（%1）").arg(pd::platform::autostartEntryPath()));
     } else if (pd::platform::setAutostart(true, &message)) {
-        out << message << Qt::endl;
+        outLine(message);
     } else {
-        err << message << Qt::endl;
+        errLine(message);
         code = 1;
     }
 
     // A main process that is already running keeps its pins: it only looks again.
     const pd::ipc::Reply reload = pd::ipc::send({QStringLiteral("reload")}, cwd, 5000);
     if (reload.delivered && reload.code == 0) {
-        out << QStringLiteral("常驻进程已在运行，已让它重新读取授权和快捷键") << Qt::endl;
+        outLine(QStringLiteral("常驻进程已在运行，已让它重新读取授权和快捷键"));
     } else {
         if (reload.delivered) {
             // An older build is running; it has to make room for this one.
             pd::ipc::send({QStringLiteral("quit")}, cwd, 5000);
             QThread::msleep(800);
         }
-        QProcess daemon;
-        daemon.setProgram(QCoreApplication::applicationFilePath());
-        daemon.setArguments({QStringLiteral("background")});
-        daemon.setStandardInputFile(QProcess::nullDevice());
-        daemon.setStandardOutputFile(QProcess::nullDevice());
-        daemon.setStandardErrorFile(QProcess::nullDevice());
-        if (!daemon.startDetached()) {
-            err << QStringLiteral("无法启动常驻进程：%1").arg(daemon.errorString()) << Qt::endl;
+        QString startError;
+        if (!startDaemonDetached(&startError)) {
+            errLine(QStringLiteral("无法启动常驻进程：%1").arg(startError));
             return 1;
         }
     }
@@ -108,37 +252,35 @@ int runInstall(const pd::Command &command, const QString &cwd)
         QThread::msleep(150);
     }
     if (doctor.isEmpty()) {
-        err << QStringLiteral("常驻进程没有应答，请直接运行 pindesk 查看原因") << Qt::endl;
+        errLine(QStringLiteral("常驻进程没有应答，请直接运行 pindesk 查看原因"));
         return 1;
     }
     if (!reload.delivered || reload.code != 0)
-        out << QStringLiteral("已启动常驻进程（托盘里有图标）") << Qt::endl;
-    out << QStringLiteral("快捷键：%1").arg(doctor.value(QStringLiteral("shortcuts")).toString()) << Qt::endl;
+        outLine(QStringLiteral("已启动常驻进程（托盘里有图标）"));
+    outLine(QStringLiteral("快捷键：%1").arg(doctor.value(QStringLiteral("shortcuts")).toString()));
     if (doctor.value(QStringLiteral("shortcutsJustBound")).toBool())
-        out << QStringLiteral("这是第一次注册：KDE 会打开一次快捷键设置页，可以在那里直接改键") << Qt::endl;
-    out << QStringLiteral("卸载：pindesk uninstall") << Qt::endl;
+        outLine(QStringLiteral("这是第一次注册：KDE 会打开一次快捷键设置页，可以在那里直接改键"));
+    outLine(QStringLiteral("卸载：pindesk uninstall"));
     return code;
 }
 
-// Removes what this program wrote itself: its settings file and the files of the saved session,
-// by name, then the folders that are empty after that. Either both go or neither: not while
-// PinDesk runs in another graphical session of the same user, nor when one of the two cannot be
-// looked at, because then nobody knows whether it is in use or would stay behind.
-int purge(const QString &settingsFile, const QString &dataDir, QTextStream &out, QTextStream &err)
+// Removes what this program wrote itself: its settings and the files of the saved session, by
+// name, then the folders that are empty after that. Either both go or neither: not while PinDesk
+// runs in another graphical session of the same user, nor when one of the two cannot be looked at,
+// because then nobody knows whether it is in use or would stay behind.
+int purge(const QString &dataDir)
 {
     int code = 0;
-    const auto refuse = [&err](const QString &why) {
-        err << QStringLiteral("没有删除设置和保存的会话：%1").arg(why) << Qt::endl;
+    const auto refuse = [](const QString &why) {
+        errLine(QStringLiteral("没有删除设置和保存的会话：%1").arg(why));
         return 1;
     };
-    for (const QString &path : {settingsFile, dataDir}) {
-        if (!path.isEmpty() && pd::presenceOf(path) == pd::Presence::Unknown)
-            return refuse(QStringLiteral("无法查看 %1，请检查它和上级目录的权限").arg(path));
-    }
-    const bool hasSettings = pd::presenceOf(settingsFile) == pd::Presence::There;
+    if (const QString why = pd::platform::savedSettingsProblem(); !why.isEmpty())
+        return refuse(why);
+    if (!dataDir.isEmpty() && pd::presenceOf(dataDir) == pd::Presence::Unknown)
+        return refuse(QStringLiteral("无法查看 %1，请检查它和上级目录的权限").arg(dataDir));
+    const bool hasSettings = pd::platform::hasSavedSettings();
     const bool hasData = !dataDir.isEmpty() && pd::presenceOf(dataDir) == pd::Presence::There;
-    if (const QString folder = QFileInfo(settingsFile).absolutePath(); hasSettings && !QFileInfo(folder).isWritable())
-        return refuse(QStringLiteral("不能改动目录 %1，请检查它的权限").arg(folder));
 
     std::optional<pd::SessionStore> store;
     if (hasData) {
@@ -148,30 +290,27 @@ int purge(const QString &settingsFile, const QString &dataDir, QTextStream &out,
             return refuse(why);
         switch (store->clear(&why)) {
         case pd::SessionStore::Cleared::All:
-            out << QStringLiteral("已删除保存的会话：%1").arg(dataDir) << Qt::endl;
+            outLine(QStringLiteral("已删除保存的会话：%1").arg(dataDir));
             break;
         case pd::SessionStore::Cleared::Partly:
-            err << QStringLiteral("保存的会话没有删干净，%1").arg(why) << Qt::endl;
+            errLine(QStringLiteral("保存的会话没有删干净，%1").arg(why));
             code = 1;
             break;
         case pd::SessionStore::Cleared::Nothing:
             return refuse(why);
         }
     }
-    if (hasSettings) {
-        if (QFile::remove(settingsFile)) {
-            out << QStringLiteral("已删除设置：%1").arg(settingsFile) << Qt::endl;
-        } else {
-            err << QStringLiteral("没能删除设置：%1").arg(settingsFile) << Qt::endl;
-            code = 1;
-        }
+    if (QString error; !pd::platform::removeSavedSettings(&error)) {
+        errLine(error);
+        code = 1;
+    } else if (hasSettings) {
+        outLine(QStringLiteral("已删除设置：%1").arg(pd::platform::settingsLocation()));
     }
-    QDir().rmdir(QFileInfo(settingsFile).absolutePath());  // these only when empty
     if (hasData) {
         store->unlock();
         // From here on the folder may be in use again.
         if (!QDir().rmdir(dataDir) && QDir(dataDir).exists())
-            out << QStringLiteral("%1 里还有别的文件，没有动").arg(dataDir) << Qt::endl;
+            outLine(QStringLiteral("%1 里还有别的文件，没有动").arg(dataDir));
         QDir().rmdir(QFileInfo(dataDir).absolutePath());
     }
     return code;
@@ -179,8 +318,6 @@ int purge(const QString &settingsFile, const QString &dataDir, QTextStream &out,
 
 int runUninstall(const pd::Command &command, const QString &cwd)
 {
-    QTextStream out(stdout);
-    QTextStream err(stderr);
     int code = 0;
 
     if (pd::ipc::send({QStringLiteral("quit")}, cwd, 5000).delivered) {
@@ -194,9 +331,9 @@ int runUninstall(const pd::Command &command, const QString &cwd)
             gone = probe.tryLock(0);
         }
         if (gone) {
-            out << QStringLiteral("已退出常驻进程") << Qt::endl;
+            outLine(QStringLiteral("已退出常驻进程"));
         } else {
-            err << QStringLiteral("常驻进程没有退出") << Qt::endl;
+            errLine(QStringLiteral("常驻进程没有退出"));
             code = 1;
         }
     }
@@ -204,31 +341,30 @@ int runUninstall(const pd::Command &command, const QString &cwd)
     QString message;
     if (pd::platform::setAutostart(false, &message)) {
         if (!message.startsWith(QStringLiteral("没有")))
-            out << message << Qt::endl;
+            outLine(message);
     } else {
-        err << message << Qt::endl;
+        errLine(message);
         code = 1;
     }
     if (pd::platform::uninstallDesktopEntry(&message)) {
-        out << message << Qt::endl;
+        outLine(message);
     } else {
-        err << message << Qt::endl;
+        errLine(message);
         code = 1;
     }
     if (pd::platform::forgetDesktopShortcuts(&message)) {
         if (!message.isEmpty())
-            out << message << Qt::endl;
+            outLine(message);
     } else {
-        err << message << Qt::endl;
+        errLine(message);
         code = 1;
     }
 
-    const QString settingsFile = QSettings().fileName();
     const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     if (command.purge) {
-        code = qMax(code, purge(settingsFile, dataDir, out, err));
-    } else if (QFile::exists(settingsFile) || QDir(dataDir).exists()) {
-        out << QStringLiteral("设置和保存的会话没有动（uninstall --purge 会一并删除）") << Qt::endl;
+        code = qMax(code, purge(dataDir));
+    } else if (pd::platform::hasSavedSettings() || QDir(dataDir).exists()) {
+        outLine(QStringLiteral("设置和保存的会话没有动（uninstall --purge 会一并删除）"));
     }
     return code;
 }
@@ -237,22 +373,21 @@ int runUninstall(const pd::Command &command, const QString &cwd)
 
 int main(int argc, char **argv)
 {
-    QStringList arguments;
-    for (int i = 1; i < argc; ++i)
-        arguments.append(QString::fromLocal8Bit(argv[i]));
+    attachParentConsoleIfNeeded();
+    const QStringList arguments = commandLineArguments(argc, argv);
     const pd::Command command = pd::parseCommand(arguments);
     const QString workingDirectory = QDir::currentPath();
 
     if (command.kind == pd::Command::Kind::Invalid) {
-        QTextStream(stderr) << command.error << "\n\n" << pd::helpText();
+        writeStream(stderr, command.error + QStringLiteral("\n\n") + pd::helpText());
         return 2;
     }
     if (command.kind == pd::Command::Kind::Help) {
-        QTextStream(stdout) << pd::helpText();
+        writeStream(stdout, pd::helpText());
         return 0;
     }
     if (command.kind == pd::Command::Kind::Version) {
-        QTextStream(stdout) << "pindesk " << PINDESK_VERSION << "\nMIT License, Copyright (c) 2026 " << QStringLiteral("喻斌强") << Qt::endl;
+        outLine(QStringLiteral("pindesk %1\nMIT License, Copyright (c) 2026 喻斌强").arg(QStringLiteral(PINDESK_VERSION)));
         return 0;
     }
     setIdentity();
@@ -268,7 +403,10 @@ int main(int argc, char **argv)
             QString message;
             const bool ok = command.kind == pd::Command::Kind::InstallDesktop ? pd::platform::installDesktopEntry(&message)
                                                                                : pd::platform::uninstallDesktopEntry(&message);
-            QTextStream(ok ? stdout : stderr) << message << Qt::endl;
+            if (ok)
+                outLine(message);
+            else
+                errLine(message);
             return ok ? 0 : 1;
         }
         const pd::ipc::Reply reply = pd::ipc::send(arguments, workingDirectory, 5000);
@@ -278,7 +416,7 @@ int main(int argc, char **argv)
         }
         const bool standalone = command.kind == pd::Command::Kind::Doctor || command.kind == pd::Command::Kind::ClearSession;
         if (!command.canStartMainProcess() && !standalone) {
-            QTextStream(stderr) << QStringLiteral("pindesk 没有在运行") << Qt::endl;
+            errLine(QStringLiteral("pindesk 没有在运行"));
             return 3;
         }
     }
@@ -310,7 +448,7 @@ int main(int argc, char **argv)
             }
             QThread::msleep(100);
         }
-        QTextStream(stderr) << QStringLiteral("另一个 pindesk 正在启动，但没有应答") << Qt::endl;
+        errLine(QStringLiteral("另一个 pindesk 正在启动，但没有应答"));
         return 1;
     }
 
@@ -329,7 +467,7 @@ int main(int argc, char **argv)
     });
     QString error;
     if (!server.listen(&error)) {
-        QTextStream(stderr) << QStringLiteral("无法建立进程间通信：%1").arg(error) << Qt::endl;
+        errLine(QStringLiteral("无法建立进程间通信：%1").arg(error));
         return 1;
     }
 
@@ -338,7 +476,10 @@ int main(int argc, char **argv)
         QTimer::singleShot(0, &controller, [&controller, command, workingDirectory] {
             const pd::ipc::Reply reply = controller.execute(command, workingDirectory);
             print(reply);
+            detachParentConsole();
         });
+    } else {
+        detachParentConsole();
     }
     return app.exec();
 }

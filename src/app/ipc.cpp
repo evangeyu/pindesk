@@ -11,6 +11,10 @@
 #include <QLocalSocket>
 #include <QStandardPaths>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 namespace pd::ipc {
 
 namespace {
@@ -30,7 +34,9 @@ QString sanitized(QString text)
 QString sessionKey()
 {
 #ifdef Q_OS_WIN
-    return sanitized(qEnvironmentVariable("USERNAME") + QLatin1Char('-') + qEnvironmentVariable("SESSIONNAME"));
+    DWORD sessionId = 0;
+    ProcessIdToSessionId(GetCurrentProcessId(), &sessionId);
+    return sanitized(qEnvironmentVariable("USERNAME") + QLatin1Char('-') + QString::number(sessionId));
 #else
     QString display = qEnvironmentVariable("WAYLAND_DISPLAY");
     if (display.isEmpty())

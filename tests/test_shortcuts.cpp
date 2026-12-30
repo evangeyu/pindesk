@@ -58,6 +58,32 @@ private slots:
         QVERIFY(ids.contains(QStringLiteral("toggle")));
     }
 
+    void keysThatOtherProgramsNeed_data()
+    {
+        QTest::addColumn<QString>("keys");
+        QTest::addColumn<bool>("usable");
+        for (const char *keys : {"Ctrl+Alt+1", "Ctrl+Shift+A", "Meta+S", "Alt+Space", "F1", "Shift+F5", "F24", "Print", "Shift+Print", "Pause"})
+            QTest::newRow(keys) << QString::fromLatin1(keys) << true;
+        for (const char *keys : {"A", "Shift+A", "1", "Space", "Return", "Esc", "Tab", "Shift+Tab", "Del", "Left", "/", "Ctrl+K, Ctrl+C"})
+            QTest::newRow(keys) << QString::fromLatin1(keys) << false;
+        QTest::newRow("none") << QString() << false;
+    }
+
+    void keysThatOtherProgramsNeed()
+    {
+        QFETCH(QString, keys);
+        QFETCH(bool, usable);
+        QCOMPARE(globalKeyProblem(QKeySequence(keys, QKeySequence::PortableText)).isEmpty(), usable);
+    }
+
+    void defaultKeysAreUsable()
+    {
+        for (const ShortcutAction &action : defaultShortcutActions()) {
+            if (!action.defaultKeys.isEmpty())
+                QCOMPARE(globalKeyProblem(QKeySequence(action.defaultKeys, QKeySequence::PortableText)), QString());
+        }
+    }
+
     void hotkeyReportTellsWhatIsReallyRegistered()
     {
         QCOMPARE(hotkeyReport({{QStringLiteral("截图"), QStringLiteral("Ctrl+1"), {}},

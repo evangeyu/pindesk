@@ -3,9 +3,14 @@
 #include "platform/platform.h"
 
 #include "platform/qt/qt_screen_capture.h"
+#include "storage/session_store.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QSet>
+#include <QSettings>
 
 #ifdef Q_OS_LINUX
 #include "platform/linux/kwin_capture.h"
@@ -209,7 +214,7 @@ QString desktopId()
     return QStringLiteral("io.github.pindesk");
 }
 
-#ifndef Q_OS_LINUX
+#if !defined(Q_OS_LINUX) && !defined(Q_OS_WIN)
 QString desktopEntryPath()
 {
     return {};
@@ -233,7 +238,7 @@ bool autostartEnabled()
 bool setAutostart(bool, QString *message)
 {
     if (message)
-        *message = QStringLiteral("登录时自动启动目前只在 Linux 上实现");
+        *message = QStringLiteral("登录时自动启动目前只在 Linux 和 Windows 上实现");
     return false;
 }
 
@@ -247,7 +252,7 @@ bool forgetDesktopShortcuts(QString *message)
 bool installDesktopEntry(QString *message)
 {
     if (message)
-        *message = QStringLiteral("只有 Linux 需要安装启动器条目");
+        *message = QStringLiteral("只有 Linux 和 Windows 上能安装启动器条目");
     return false;
 }
 
@@ -261,6 +266,40 @@ bool uninstallDesktopEntry(QString *message)
 QString shortcutStatus()
 {
     return QStringLiteral("由桌面的快捷键设置调用命令行（本程序自己不占用全局键）");
+}
+
+QString settingsLocation()
+{
+    return QSettings().fileName();
+}
+
+bool hasSavedSettings()
+{
+    return presenceOf(settingsLocation()) == Presence::There;
+}
+
+QString savedSettingsProblem()
+{
+    const QString settingsFile = settingsLocation();
+    const Presence presence = presenceOf(settingsFile);
+    if (presence == Presence::Unknown)
+        return QStringLiteral("无法查看 %1，请检查它和上级目录的权限").arg(settingsFile);
+    const QString folder = QFileInfo(settingsFile).absolutePath();
+    if (presence == Presence::There && !QFileInfo(folder).isWritable())
+        return QStringLiteral("不能改动目录 %1，请检查它的权限").arg(folder);
+    return {};
+}
+
+bool removeSavedSettings(QString *error)
+{
+    const QString settingsFile = settingsLocation();
+    if (hasSavedSettings() && !QFile::remove(settingsFile)) {
+        if (error)
+            *error = QStringLiteral("没能删除设置：%1").arg(settingsFile);
+        return false;
+    }
+    QDir().rmdir(QFileInfo(settingsFile).absolutePath());  // only when empty
+    return true;
 }
 #endif
 

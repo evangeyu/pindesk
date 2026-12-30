@@ -66,8 +66,13 @@ target_compile_definitions(pindesk PRIVATE PINDESK_VERSION="${PROJECT_VERSION}")
 install(TARGETS pindesk RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 if(WIN32)
-  target_sources(pindesk PRIVATE src/platform/windows/win_hotkeys.cpp)
+  target_sources(pindesk PRIVATE
+    src/platform/windows/win_hotkeys.cpp
+    src/platform/windows/win_integration.cpp
+  )
+  target_link_libraries(pindesk PRIVATE advapi32 shell32)
   qt_generate_deploy_app_script(TARGET pindesk OUTPUT_SCRIPT deploy_script NO_UNSUPPORTED_PLATFORM_ERROR)
+  install(CODE "get_filename_component(CMAKE_INSTALL_PREFIX \"\${CMAKE_INSTALL_PREFIX}\" ABSOLUTE)")
   install(SCRIPT ${deploy_script})
   if(MSVC)
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ${CMAKE_INSTALL_BINDIR})

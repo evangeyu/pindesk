@@ -1158,6 +1158,28 @@ def scenario_manage_window_screens(t):
     t.equal(t.state().get("panel", {}), before, "Esc while it is carried puts it back")
     t.equal(kwinshot_rgb(S0, before["x"] + 300, before["y"] + 300), look, "where it can be seen again")
 
+    # A save dialog is open, and the window is asked for on the other screen, which takes a new one.
+    t.input.drag(220, 690, 40, 690, steps=8, pause=0.01)  # the pin, clear of the manage window
+    time.sleep(0.3)
+    t.input.tap(fakeinput.KEY_S, modifiers=(fakeinput.KEY_LEFTCTRL,))
+    t.wait(lambda: [w for w in t.windows() if w["caption"]], "the save dialog", 10)
+    time.sleep(0.5)
+    t.input.move(S1_X + 300, 300)
+    t.input.click(S1_X + 300, 300)
+    time.sleep(0.3)
+    t.equal(t.cli("manage").returncode, 0, "asked for on the other screen while a dialog is open")
+    time.sleep(0.8)
+    t.equal((t.app.poll(), len([w for w in t.windows() if w["caption"]])), (None, 1), "the dialog and the program survive")
+    t.cli("close", "all")
+    dialog = [w for w in t.windows() if w["caption"]][0]
+    t.input.click(int(dialog["x"] + 100), int(dialog["y"] + 10))
+    t.input.tap(fakeinput.KEY_ESC)
+    t.wait(lambda: not [w for w in t.windows() if w["caption"]], "Esc to reach the dialog", 5)
+    time.sleep(0.5)
+    t.equal(t.state().get("panel", {}).get("screen"), S1, "then the window opens there")
+    t.cli("undo-close")
+    t.wait_pins(1)
+
     # Its screen becomes smaller than it is.
     t.input.move(S1_X + 300, 100)
     time.sleep(0.3)
