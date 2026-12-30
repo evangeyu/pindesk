@@ -125,6 +125,7 @@ elseif(APPLE)
   configure_file(packaging/macos/Info.plist.in ${CMAKE_CURRENT_BINARY_DIR}/Info.plist.in @ONLY)
   set_target_properties(pindesk PROPERTIES
     OUTPUT_NAME PinDesk
+    INSTALL_RPATH "@executable_path/../Frameworks"  # macdeployqt puts Qt there, but does not add the path
     MACOSX_BUNDLE TRUE
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_BINARY_DIR}/Info.plist.in)
 

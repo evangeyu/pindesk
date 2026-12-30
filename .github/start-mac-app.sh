@@ -39,7 +39,7 @@ print("crashed thread:")
 show(report["threads"][report.get("faultingThread", 0)]["frames"])
 PYTHON
     fi
-    { otool -L "$program"; otool -l "$program" | grep -A2 LC_RPATH; ls "$(dirname "$program")/../Frameworks" "$(dirname "$program")/../PlugIns"; } 2>&1 \
+    { ls "$(dirname "$program")/../Frameworks" "$(dirname "$program")/../PlugIns"; otool -l "$program" | grep -A2 LC_RPATH; otool -L "$program"; } 2>&1 \
         | report "Libraries of the app"
     exit 1
 done
