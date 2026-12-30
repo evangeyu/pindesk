@@ -617,6 +617,90 @@ def scenario_pin_interaction(t):
     t.equal(t.state()["closed"], 1, "and it can still be brought back")
 
 
+def scenario_drag_far(t):
+    """A pin follows the pointer however fast it moves, to every edge and across screens in one go."""
+    import fakeinput
+    t.begin_capture()
+    t.input.drag(S1_X + 100, 100, S1_X + 400, 300)
+    t.wait_pins(1)
+    t.start_pattern(alternative=True)
+    release = lambda: (t.input.button(fakeinput.BTN_LEFT, False), time.sleep(0.5))  # noqa: E731
+    grab = (150, 100)
+
+    def pin_drawn_at(label, x, y, width=290, height=190):
+        # On the scale-1.0 screen the 450x300 picture is drawn at 300x200: 1.5 source pixels per pixel.
+        import kwinshot
+        shot = kwinshot.screen(S0)
+        t.pattern(label, lambda i, j: shot.rgb(x + 5 + i, y + 5 + j), width, height, (105, 105), 1, normal,
+                  scale=1 / 1.5, margin=6, tolerance=4, skip=lambda i, j: i > 230 and j < 35)
+
+    # From the second screen far into the first, in one quick movement.
+    t.input.carry(S1_X + 100 + grab[0], 100 + grab[1], 400, 600)
+    time.sleep(0.5)
+    pin_drawn_at("while the button is down the picture is under the pointer, on the other screen", 250, 500)
+    t.screen_shows("and no copy is left on the screen it came from", S1, 1, alt)
+    release()
+    pin = t.pins()[0]
+    t.equal((pin["screen"], pin["x"], pin["y"]), (S0, 250, 500), "dropped where the pointer is, one drag for both screens")
+    pin_drawn_at("the pin is drawn there", 250, 500)
+    t.screen_shows("the rest of the screen is clean", S0, 0, alt, rect=(560, 0, 720, 800))
+
+    # The wheel right after the drop, without moving the pointer.
+    t.input.scroll(-1)
+    time.sleep(0.4)
+    zoomed = t.pins()[0]
+    t.check(abs(zoomed["zoom"] - 1.1) < 1e-6 and abs(zoomed["x"] - 235) <= 1 and abs(zoomed["y"] - 490) <= 1,
+            "the wheel works on the pin at once and keeps the point under the pointer (%d,%d)" % (zoomed["x"], zoomed["y"]))
+    t.input.scroll(1)
+    time.sleep(0.4)
+
+    # Every outer edge, each in one flick from the middle.
+    for name, x, y in (("left", 1, 400), ("top", 640, 1), ("bottom", 640, 798), ("bottom left", 1, 798)):
+        at = t.pins()[0]
+        t.input.carry(at["x"] + grab[0], at["y"] + grab[1], x, y)
+        release()
+        at = t.pins()[0]
+        t.equal((at["screen"], at["x"], at["y"]), (S0, x - grab[0], y - grab[1]), "%s edge reached in one flick" % name)
+        t.input.carry(x, y, 640, 400, steps=15, pause=0.01)
+        release()
+    at = t.pins()[0]
+    t.equal((at["x"], at["y"]), (490, 300), "and back to the middle")
+
+    # Across to the other screen and to its far corner.
+    t.input.carry(640, 400, S1_X + 850, 530)
+    release()
+    at = t.pins()[0]
+    t.equal((at["screen"], at["x"], at["y"]), (S1, 700, 430), "far corner of the second screen in one flick")
+    t.input.carry(S1_X + 850, 530, 640, 400)
+    release()
+
+    # Interrupted: hidden, or a capture begins, while the pin is in the hand.
+    t.input.carry(640, 400, 500, 350)
+    time.sleep(0.2)
+    t.cli("toggle")
+    time.sleep(0.4)
+    t.screen_shows("hiding all pins also hides the one being dragged", S0, 0, alt)
+    release()
+    t.cli("toggle")
+    time.sleep(0.5)
+    at = t.pins()[0]
+    t.equal((at["screen"], at["x"], at["y"]), (S0, 350, 250), "it was put down where it was")
+    pin_drawn_at("and comes back there", 350, 250)
+    t.input.carry(500, 350, 600, 400)
+    time.sleep(0.2)
+    t.equal(t.cli("capture").returncode, 0, "capture while dragging")
+    t.wait_stage("selecting")
+    time.sleep(0.4)
+    t.screen_shows("the pin in the hand is not in the captured picture", S0, 0, alt, rect=(100, 120, 800, 370), veil=True,
+                   skip=lambda x, y: abs(x - 500) < 190 and abs(y - 280) < 190)
+    t.input.button(fakeinput.BTN_LEFT, False)
+    t.cli("cancel")
+    t.wait_stage("idle")
+    time.sleep(0.3)
+    at = t.pins()[0]
+    t.check(at["shown"] and (at["x"], at["y"]) == (450, 300), "afterwards it is where it was put down (%d,%d)" % (at["x"], at["y"]))
+
+
 def scenario_plain_windows(t):
     d = t.doctor()
     t.check(not d["pinWindows"]["layerShell"], "ordinary windows in use")
@@ -1028,6 +1112,7 @@ NORMAL_SET = [
     ("pins-step-aside", scenario_pins_step_aside, None, None, None),
     ("toggle-and-undo", scenario_toggle_and_undo, None, None, None),
     ("pin-interaction", scenario_pin_interaction, None, None, None),
+    ("drag-far", scenario_drag_far, None, None, None),
     ("plain-windows", scenario_plain_windows, {"PINDESK_LAYER_SHELL": "0"}, None, None),
     ("portal-split", scenario_portal_split, PORTAL, "workspace", None),
     ("portal-ambiguous", scenario_portal_ambiguous, PORTAL, "single", None),

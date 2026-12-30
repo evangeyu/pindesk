@@ -124,6 +124,20 @@ class FakeInput:
             self.button(code, False)
             time.sleep(0.05)
 
+    def carry(self, x0, y0, x1, y1, steps=40, pause=0.0):
+        """Press at the first point and move to the second, leaving the button down. Without a pause
+        the motions arrive faster than a program can redraw, like a quick flick of a real mouse."""
+        self.move(x0, y0)
+        time.sleep(0.12)
+        self.button(BTN_LEFT, True)
+        time.sleep(0.05)
+        for i in range(1, steps + 1):
+            x, y = x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps
+            self._send(self.fake, 9, struct.pack("<ii", int(round(x * 256)), int(round(y * 256))))
+            if pause:
+                time.sleep(pause)
+        self.move(x1, y1)
+
     def drag(self, x0, y0, x1, y1, steps=8, hold_shift_on_release=False, pause=0.02):
         self.move(x0, y0)
         time.sleep(0.08)

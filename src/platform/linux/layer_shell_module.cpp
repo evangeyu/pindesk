@@ -16,7 +16,7 @@ using LayerWindow = LayerShellQt::Window;
 // selection out of the open / close animations meant for ordinary application windows.
 const QString kScope = QStringLiteral("utility");
 
-bool attachPin(QWindow *window, int x, int y)
+bool attachPin(QWindow *window, int x, int y, bool passive)
 {
     LayerWindow *layer = LayerWindow::get(window);
     if (!layer)
@@ -28,7 +28,7 @@ bool attachPin(QWindow *window, int x, int y)
     // -1: positioned against the whole output, not the work area. With 0 every pin would be
     // shifted by the size of a top or left panel.
     layer->setExclusiveZone(-1);
-    layer->setKeyboardInteractivity(LayerWindow::KeyboardInteractivityOnDemand);
+    layer->setKeyboardInteractivity(passive ? LayerWindow::KeyboardInteractivityNone : LayerWindow::KeyboardInteractivityOnDemand);
     layer->setCloseOnDismissed(false);  // an unplugged screen must not destroy the pin
     layer->setMargins(QMargins(x, y, 0, 0));
     return true;

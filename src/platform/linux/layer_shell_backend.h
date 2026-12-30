@@ -26,12 +26,14 @@ public:
     bool concealByTransparency() const override { return true; }
     void preparePin(QWidget *pin, QScreen *screen, const QPoint &posInScreen) override;
     void movePin(QWidget *pin, QScreen *screen, const QPoint &posInScreen) override;
+    void prepareGhost(QWidget *ghost, QScreen *screen, const QPoint &posInScreen) override;
     void prepareOverlay(QWidget *overlay, QScreen *screen) override;
     void showOverlay(QWidget *overlay, QScreen *screen) override;
     void sync() override;
 
 private:
     LayerShellWindowBackend() = default;
+    void attach(QWidget *widget, QScreen *screen, const QPoint &posInScreen, bool passive);
 
     QLibrary m_library;
     const PinDeskLayerShellApi *m_api = nullptr;

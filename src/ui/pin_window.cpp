@@ -19,6 +19,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <utility>
 
 namespace pd {
 
@@ -27,10 +29,65 @@ constexpr double kDragThreshold = 4.0;
 constexpr double kMinZoom = 0.1;
 constexpr double kMaxZoom = 8.0;
 constexpr double kMinOpacity = 0.2;
-// A layer surface moves asynchronously. Pointer positions that were produced before the
-// compositor applied our last move are relative to the old place; using them would make the
-// pin jump back and forth. They arrive right after the move, so they are skipped by time.
 const QColor kAccent(0x39, 0x83, 0xff);
+
+// Everything needed to draw a pin, detached from the window that shows it.
+struct PinPicture {
+    QImage image;  // shares its data with the pin
+    QRectF source;
+    QSizeF view;
+    double opacity = 1.0;
+    bool compact = false;
+};
+
+void drawPicture(QPainter &p, const PinPicture &picture, double dpr)
+{
+    p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    p.setOpacity(picture.opacity);
+    const QRectF target(QPointF(0, 0), picture.view);
+    // Crisp when one image pixel lands on one device pixel, smooth otherwise.
+    const double ratio = picture.source.width() > 0 ? target.width() * dpr / picture.source.width() : 1.0;
+    p.setRenderHint(QPainter::SmoothPixmapTransform, std::abs(ratio - 1.0) > 0.01);
+    p.drawImage(target, picture.image, picture.source);
+    p.setOpacity(1.0);
+}
+
+class PinGhost : public QWidget
+{
+public:
+    PinGhost(PinPicture picture, const QSize &size) : m_picture(std::move(picture))
+    {
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        setFixedSize(size);
+    }
+    std::function<void()> firstPainted;
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.fillRect(rect(), Qt::transparent);
+        drawPicture(p, m_picture, devicePixelRatioF());
+        p.setPen(QPen(m_picture.compact ? kAccent : QColor(0, 0, 0, 150), 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5));
+        if (firstPainted) {
+            // After this paint has been handed to the compositor.
+            QTimer::singleShot(0, this, std::exchange(firstPainted, {}));
+        }
+    }
+
+private:
+    PinPicture m_picture;
+};
+
+PinPicture pictureOf(const PinState &s, const CompactLayout &layout, const QSizeF &view, bool translucent)
+{
+    return {s.image, s.compact ? layout.sourcePx : QRectF(QPointF(0, 0), QSizeF(s.image.size())), view,
+            translucent ? s.opacity : 1.0, s.compact};
+}
 }  // namespace
 
 PinWindow::PinWindow(PinManager *pins, const QUuid &id, WindowBackend *backend, QScreen *screen)
@@ -48,6 +105,13 @@ PinWindow::PinWindow(PinManager *pins, const QUuid &id, WindowBackend *backend, 
     m_backend->preparePin(this, screen, s ? s->pos : QPoint());
     applyGeometry();
     applyOpacity();
+}
+
+PinWindow::~PinWindow()
+{
+    delete m_ghost;
+    for (const QPointer<QWidget> &ghost : std::as_const(m_oldGhosts))
+        delete ghost;
 }
 
 QScreen *PinWindow::pinScreen() const
@@ -87,6 +151,8 @@ void PinWindow::applyGeometry()
 
 void PinWindow::setWanted(bool visible)
 {
+    if (!visible)
+        finishDrag(true);
     m_wanted = visible;
     const bool show = m_wanted && (!m_concealed || m_backend->concealByTransparency());
     if (show != isVisible())
@@ -97,6 +163,8 @@ void PinWindow::setConcealed(bool on)
 {
     if (m_concealed == on)
         return;
+    if (on)
+        finishDrag(true);  // a pin in the hand is put down first, so that nothing of it is captured
     m_concealed = on;
     if (m_backend->concealByTransparency()) {
         // Stay mapped and paint nothing: no close animation can end up in the frame.
@@ -150,20 +218,10 @@ void PinWindow::paintEvent(QPaintEvent *)
     p.setCompositionMode(QPainter::CompositionMode_Source);
     p.fillRect(rect(), Qt::transparent);
     const PinState *s = state();
-    if (m_concealed || !s || s->image.isNull())
+    if (m_concealed || m_ghostPainted || !s || s->image.isNull())
         return;
-    p.setCompositionMode(QPainter::CompositionMode_SourceOver);
-    if (m_backend->concealByTransparency())
-        p.setOpacity(s->opacity);
+    drawPicture(p, pictureOf(*s, m_layout, m_viewSize, m_backend->concealByTransparency()), devicePixelRatioF());
 
-    const QRectF target(QPointF(0, 0), m_viewSize);
-    const QRectF source = s->compact ? m_layout.sourcePx : QRectF(QPointF(0, 0), QSizeF(s->image.size()));
-    // Crisp when one image pixel lands on one device pixel, smooth otherwise.
-    const double ratio = source.width() > 0 ? target.width() * devicePixelRatioF() / source.width() : 1.0;
-    p.setRenderHint(QPainter::SmoothPixmapTransform, std::abs(ratio - 1.0) > 0.01);
-    p.drawImage(target, s->image, source);
-
-    p.setOpacity(1.0);
     p.setBrush(Qt::NoBrush);
     const QRectF border = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
     if (m_flash) {
@@ -197,8 +255,10 @@ void PinWindow::paintEvent(QPaintEvent *)
     }
 }
 
-void PinWindow::enterEvent(QEnterEvent *)
+void PinWindow::enterEvent(QEnterEvent *event)
 {
+    m_lastReported = event->position();  // fresh from the compositor
+    m_posCorrection = false;
     m_hover = true;
     update();
 }
@@ -240,10 +300,10 @@ void PinWindow::mouseMoveEvent(QMouseEvent *event)
         }
         update();
     }
-    dragTo(event, false);
+    dragTo(event);
 }
 
-void PinWindow::dragTo(QMouseEvent *event, bool finalStep)
+void PinWindow::dragTo(QMouseEvent *event)
 {
     const PinState *s = state();
     QScreen *screen = pinScreen();
@@ -252,41 +312,21 @@ void PinWindow::dragTo(QMouseEvent *event, bool finalStep)
     const QPoint grab = m_grab.toPoint();
 
     if (m_backend->layerShell()) {
-        // Pointer positions are relative to the surface. Events the compositor produced before it
-        // applied our last move still use the old origin: applying them would move the pin twice.
-        if (m_staleMoves)
-            return;
-        const QPoint delta = event->position().toPoint() - grab;
-        if (delta.isNull())
-            return;
-        // Where the pointer is on the whole desktop: screen origin + pin position + position in the pin.
-        const QPoint pointer = screen->geometry().topLeft() + s->pos + event->position().toPoint();
-        QScreen *under = QGuiApplication::screenAt(pointer);
-        if (under && under != screen && !finalStep) {
-            // A layer surface belongs to one output. Crossing the edge rebuilds the pin
-            // on the other screen; the drag ends there and can be picked up again.
-            m_pressed = false;
-            m_dragging = false;
-            emit moveToScreenRequested(m_id, under->name(), pointer - under->geometry().topLeft() - grab);
-            return;
+        if (!m_ghostDrag) {
+            m_ghostDrag = true;
+            m_dragOrigin = QPointF(screen->geometry().topLeft() + s->pos);
         }
-        const QPoint before = s->pos;
-        const QPoint pos = clampTopLeft(before + delta, size(), screenBounds(), kMinVisible);
-        if (pos == before)
-            return;
-        m_pins->modify(m_id, [&](PinState &st) {
-            st.pos = pos;
-            st.hasPos = true;
-            st.screenSize = screen->geometry().size();
-        });
-        surfaceMovedFrom(before);
-        m_backend->movePin(this, screen, pos);
-        repaint();          // the new margins take effect with the next commit of the surface
-        m_backend->sync();  // ... and are applied by the time this returns
-        // Whatever Qt has queued by now was produced before the move was applied. Those events are
-        // delivered before this queued call, so they are skipped and the next fresh one counts.
-        m_staleMoves = true;
-        QMetaObject::invokeMethod(this, [this] { m_staleMoves = false; }, Qt::QueuedConnection);
+        m_dragPointer = m_dragOrigin + event->position();
+        // Only the latest position counts. When events come in faster than the ghost can be
+        // drawn, all that are waiting are taken in first and the ghost moves once.
+        if (!m_ghostScheduled) {
+            m_ghostScheduled = true;
+            QMetaObject::invokeMethod(this, [this] {
+                m_ghostScheduled = false;
+                if (m_ghostDrag)
+                    updateGhost();
+            }, Qt::QueuedConnection);
+        }
         return;
     }
 
@@ -306,16 +346,109 @@ void PinWindow::dragTo(QMouseEvent *event, bool finalStep)
     m_backend->movePin(this, under, topLeft - under->geometry().topLeft());
 }
 
+void PinWindow::updateDropPlace()
+{
+    QScreen *under = QGuiApplication::screenAt(m_dragPointer.toPoint());
+    if (!under)
+        under = m_dropScreen ? m_dropScreen.data() : pinScreen();
+    m_dropScreen = under;
+    const QRect geometry = under ? under->geometry() : QRect();
+    m_dropPos = clampTopLeft((m_dragPointer - m_grab).toPoint() - geometry.topLeft(), size(), QRect(QPoint(0, 0), geometry.size()),
+                             kMinVisible);
+}
+
+void PinWindow::updateGhost()
+{
+    const PinState *s = state();
+    updateDropPlace();
+    if (!s || !m_dropScreen)
+        return;
+    if (m_ghost && m_ghostScreen == m_dropScreen) {
+        if (m_ghostPos != m_dropPos) {
+            m_ghostPos = m_dropPos;
+            m_backend->movePin(m_ghost, m_ghostScreen, m_ghostPos);
+            m_ghost->repaint();  // the new place takes effect with the next commit of the surface
+        }
+        return;
+    }
+    // A layer surface belongs to one screen, so each screen the pointer enters gets its own
+    // ghost. The previous picture stays until the new one is on screen.
+    if (m_ghost)
+        m_oldGhosts.append(m_ghost);
+    auto *ghost = new PinGhost(pictureOf(*s, m_layout, m_viewSize, true), size());
+    ghost->firstPainted = [this, self = QPointer<PinWindow>(this), ghost] {
+        // The ghost may linger for a moment after this window has gone.
+        if (!self || m_ghost != ghost)
+            return;
+        m_ghostPainted = true;
+        repaint();
+        for (const QPointer<QWidget> &old : std::exchange(m_oldGhosts, {}))
+            delete old;
+    };
+    m_ghost = ghost;
+    m_ghostScreen = m_dropScreen;
+    m_ghostPos = m_dropPos;
+    m_backend->prepareGhost(ghost, m_ghostScreen, m_ghostPos);
+    ghost->show();
+}
+
+// Puts the pin down where the pointer is. atOnce: nothing of the ghost may stay on screen.
+void PinWindow::finishDrag(bool atOnce)
+{
+    if (!m_ghostDrag)
+        return;
+    updateDropPlace();
+    m_ghostDrag = false;
+    m_pressed = false;
+    m_dragging = false;
+    m_ghostPainted = false;
+    QList<QPointer<QWidget>> ghosts = std::exchange(m_oldGhosts, {});
+    ghosts.append(std::exchange(m_ghost, {}));
+    for (const QPointer<QWidget> &ghost : std::as_const(ghosts)) {
+        if (ghost)
+            static_cast<PinGhost *>(ghost.data())->firstPainted = {};
+    }
+
+    const PinState *s = state();
+    QScreen *screen = pinScreen();
+    int linger = 0;
+    if (s && screen && m_dropScreen && m_dropScreen != screen) {
+        // This view cannot change screens; a new one is made there. The ghost covers the gap.
+        linger = 200;
+        emit moveToScreenRequested(m_id, m_dropScreen->name(), m_dropPos, true);
+    } else if (s && screen && m_dropScreen) {
+        const QPoint before = s->pos;
+        const QPoint pos = m_dropPos;
+        m_pins->modify(m_id, [&](PinState &st) {
+            st.pos = pos;
+            st.hasPos = true;
+            st.screenSize = screen->geometry().size();
+        });
+        surfaceMovedFrom(before);
+        m_backend->movePin(this, screen, pos);
+        repaint();
+        m_backend->sync();  // the pin is in place before its ghost goes
+    }
+    for (const QPointer<QWidget> &ghost : std::as_const(ghosts)) {
+        if (!ghost)
+            continue;
+        if (atOnce || linger == 0)
+            delete ghost;
+        else
+            QTimer::singleShot(linger, ghost, &QObject::deleteLater);
+    }
+}
+
 void PinWindow::mouseReleaseEvent(QMouseEvent *event)
 {
     if (event->button() != Qt::LeftButton)
         return;
     const bool wasDragging = m_dragging;
     const bool wasPressed = m_pressed;
-    // A layer surface is not moved on release: a button event carries no position, and the one Qt
-    // remembers is from before the surface last moved under the pointer.
-    if (wasDragging && m_backend->canPosition() && !m_backend->layerShell())
-        dragTo(event, true);
+    if (wasDragging && m_backend->layerShell())
+        finishDrag(false);
+    else if (wasDragging && m_backend->canPosition())
+        dragTo(event);
     m_pressed = false;
     m_dragging = false;
     if (m_suppressRelease) {
@@ -435,7 +568,7 @@ void PinWindow::setOpacityValue(double opacity)
 void PinWindow::wheelEvent(QWheelEvent *event)
 {
     const PinState *s = state();
-    if (!s)
+    if (!s || m_ghostDrag)
         return;
     // Some platforms turn Shift+wheel into a horizontal wheel.
     const QPoint delta = event->angleDelta();
@@ -453,6 +586,11 @@ void PinWindow::wheelEvent(QWheelEvent *event)
 
 void PinWindow::keyPressEvent(QKeyEvent *event)
 {
+    if (m_ghostDrag) {
+        if (event->key() != Qt::Key_Escape)
+            return;  // e.g. a modifier pressed while carrying the pin
+        finishDrag(true);
+    }
     const PinState *s = state();
     if (!s)
         return;
@@ -475,6 +613,8 @@ void PinWindow::keyPressEvent(QKeyEvent *event)
 
 void PinWindow::contextMenuEvent(QContextMenuEvent *event)
 {
+    if (m_ghostDrag)
+        return;
     showMenu(event->globalPos(), event->pos());
 }
 
@@ -539,7 +679,7 @@ void PinWindow::showMenu(const QPoint &globalPos, const QPointF &local)
     } else if (chosen == beside) {
         emit moveBesideRequested(id);
     } else if (screenActions.contains(chosen)) {
-        emit moveToScreenRequested(id, chosen->data().toString(), QPoint(40, 40));
+        emit moveToScreenRequested(id, chosen->data().toString(), QPoint(40, 40), false);
     } else if (chosen == hideAll) {
         emit hideAllRequested();
     } else if (chosen == close) {

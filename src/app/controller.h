@@ -72,7 +72,7 @@ private:
     void copyPin(const QUuid &id, bool closeAfter);
     void savePinInteractive(const QUuid &id);
     bool savePinTo(const QUuid &id, const QString &path, QString *error);
-    void movePinToScreen(const QUuid &id, const QString &screenName, const QPoint &pos);
+    void movePinToScreen(const QUuid &id, const QString &screenName, const QPoint &pos, bool dropped);
     void movePinBeside(const QUuid &id);
     QUuid resolveTarget(const QString &target) const;
     QList<QRect> pinRectsOn(const QString &screenName, const QUuid &except) const;

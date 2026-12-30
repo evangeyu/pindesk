@@ -542,7 +542,7 @@ void Controller::savePinInteractive(const QUuid &id)
         QMessageBox::warning(nullptr, QStringLiteral("PinDesk"), error + QStringLiteral("\n贴图仍然保留，可以换一个位置再存。"));
 }
 
-void Controller::movePinToScreen(const QUuid &id, const QString &screenName, const QPoint &pos)
+void Controller::movePinToScreen(const QUuid &id, const QString &screenName, const QPoint &pos, bool dropped)
 {
     const PinState *s = m_pins->find(id);
     QScreen *screen = screenByName(screenName);
@@ -558,7 +558,7 @@ void Controller::movePinToScreen(const QUuid &id, const QString &screenName, con
     });
     // A layer surface cannot change outputs: same pin, new view on the other screen.
     destroyWindow(id);
-    createWindow(id, true);
+    createWindow(id, !dropped);
     m_lastScreenName = screenName;
 }
 

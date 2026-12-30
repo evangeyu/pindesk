@@ -30,6 +30,12 @@ public:
     // Before the pin is shown for the first time. `posInScreen` is relative to `screen`.
     virtual void preparePin(QWidget *pin, QScreen *screen, const QPoint &posInScreen) = 0;
     virtual void movePin(QWidget *pin, QScreen *screen, const QPoint &posInScreen) = 0;
+    // The picture that follows the pointer while a pin is dragged. Looks like a pin, but takes
+    // neither pointer nor keyboard input. Only used by backends whose pins are layer surfaces.
+    virtual void prepareGhost(QWidget *ghost, QScreen *screen, const QPoint &posInScreen)
+    {
+        preparePin(ghost, screen, posInScreen);
+    }
 
     // One overlay per screen, covering exactly that screen.
     virtual void prepareOverlay(QWidget *overlay, QScreen *screen) = 0;

@@ -7,6 +7,7 @@
 #include "core/geometry.h"
 #include "core/pin_manager.h"
 
+#include <QList>
 #include <QPointer>
 #include <QScreen>
 #include <QWidget>
@@ -25,6 +26,7 @@ public:
     static QSizeF compactSize() { return QSizeF(160, 80); }
 
     PinWindow(PinManager *pins, const QUuid &id, WindowBackend *backend, QScreen *screen);
+    ~PinWindow() override;
 
     QUuid id() const { return m_id; }
     QScreen *pinScreen() const;
@@ -39,7 +41,8 @@ signals:
     void closeRequested(const QUuid &id);
     void copyRequested(const QUuid &id, bool closeAfter);
     void saveRequested(const QUuid &id);
-    void moveToScreenRequested(const QUuid &id, const QString &screenName, const QPoint &posInScreen);
+    // dropped: the user carried the pin there, so its new view needs no attention mark.
+    void moveToScreenRequested(const QUuid &id, const QString &screenName, const QPoint &posInScreen, bool dropped);
     void moveBesideRequested(const QUuid &id);
     void hideAllRequested();
 
@@ -58,7 +61,10 @@ protected:
 private:
     const PinState *state() const { return m_pins ? m_pins->find(m_id) : nullptr; }
     QRect screenBounds() const;      // the pin's screen, in pin coordinates (origin 0,0)
-    void dragTo(QMouseEvent *event, bool finalStep);
+    void dragTo(QMouseEvent *event);
+    void updateDropPlace();          // m_dropScreen / m_dropPos from the latest pointer position
+    void updateGhost();
+    void finishDrag(bool atOnce);
     void toggleCompact(const QPointF &local);
     void setZoom(double zoom, const QPointF &anchorLocal);
     QPointF pointerPos(const QPointF &reported) const;
@@ -84,7 +90,22 @@ private:
     bool m_dragging = false;
     bool m_suppressRelease = false;  // the release that ends a double click
     QPointF m_grab;                  // press position inside the window
-    bool m_staleMoves = false;
+
+    // Dragging a layer surface. This window stays where it was pressed and goes on receiving the
+    // pointer, so every position is relative to a place that does not change; a ghost window
+    // that takes no input shows the picture under the pointer until the button is released.
+    bool m_ghostDrag = false;
+    bool m_ghostScheduled = false;
+    bool m_ghostPainted = false;     // the ghost is on screen: this window paints nothing meanwhile
+    QPointF m_dragOrigin;            // desktop position of this window while it is dragged
+    QPointF m_dragPointer;           // latest pointer position on the desktop
+    QPointer<QScreen> m_dropScreen;
+    QPoint m_dropPos;
+    QPointer<QWidget> m_ghost;
+    QPointer<QScreen> m_ghostScreen;
+    QPoint m_ghostPos;
+    QList<QPointer<QWidget>> m_oldGhosts;  // on screens the pointer has left; go once the new one shows
+
     bool m_posCorrection = false;
     QPointF m_lastReported;          // pointer position of the latest pointer event, as Qt gave it
     QPointF m_reportedPos;           // the reported position the correction applies to

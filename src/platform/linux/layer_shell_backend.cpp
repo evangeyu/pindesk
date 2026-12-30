@@ -59,6 +59,18 @@ void LayerShellWindowBackend::preparePin(QWidget *pin, QScreen *screen, const QP
 {
     pin->setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
     pin->setWindowTitle(QStringLiteral("PinDesk-Pin"));
+    attach(pin, screen, posInScreen, false);
+}
+
+void LayerShellWindowBackend::prepareGhost(QWidget *ghost, QScreen *screen, const QPoint &posInScreen)
+{
+    ghost->setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowTransparentForInput);
+    ghost->setWindowTitle(QStringLiteral("PinDesk-Drag"));
+    attach(ghost, screen, posInScreen, true);
+}
+
+void LayerShellWindowBackend::attach(QWidget *pin, QScreen *screen, const QPoint &posInScreen, bool passive)
+{
     // Order matters: the screen first, then the native window, then the layer role.
     // Changing the screen later would recreate the native window without the role.
     if (screen)
@@ -67,7 +79,7 @@ void LayerShellWindowBackend::preparePin(QWidget *pin, QScreen *screen, const QP
     QWindow *window = pin->windowHandle();
     if (screen && window->screen() != screen)
         window->setScreen(screen);
-    m_api->attachPin(window, posInScreen.x(), posInScreen.y());
+    m_api->attachPin(window, posInScreen.x(), posInScreen.y(), passive);
     if (screen)
         pin->move(screen->geometry().topLeft() + posInScreen);
 }
