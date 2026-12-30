@@ -8,10 +8,12 @@ namespace pd {
 
 QImage PinState::picture() const
 {
-    if (!isRearranged() || image.isNull())
+    if ((!isRearranged() && boxes.isEmpty()) || image.isNull())
         return image;
-    if (m_made.of != image.cacheKey() || m_made.part != part() || m_made.orientation != orientation)
-        m_made = {arranged(image, part(), orientation), image.cacheKey(), part(), orientation};
+    if (m_made.of != image.cacheKey() || m_made.part != part() || m_made.orientation != orientation || m_made.boxes != boxes) {
+        m_made = {arranged(image, part(), orientation), image.cacheKey(), part(), orientation, boxes};
+        paintBoxes(&m_made.picture, boxes, part(), orientation);
+    }
     return m_made.picture;
 }
 
@@ -76,9 +78,10 @@ bool PinManager::modify(const QUuid &id, const std::function<void(PinState &)> &
         return false;
     const QRect part = it->part();
     const Orientation orientation = it->orientation;
+    const QList<Box> boxes = it->boxes;
     change(it.value());
     it.value().id = id;  // the id is not editable
-    if (it->part() != part || it->orientation != orientation)
+    if (it->part() != part || it->orientation != orientation || it->boxes != boxes)
         emit pictureChanged(id);
     emit changed(id);
     return true;

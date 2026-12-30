@@ -68,11 +68,18 @@ QPointF pictureToImage(const QPointF &point, const QRect &part, const Orientatio
     return p + QPointF(part.topLeft());
 }
 
+QRect imageToPicture(const QRect &rect, const QRect &part, const Orientation &orientation)
+{
+    const QPointF a = imageToPicture(QPointF(rect.topLeft()), part, orientation);
+    const QPointF b = imageToPicture(QPointF(rect.x() + rect.width(), rect.y() + rect.height()), part, orientation);
+    return QRectF(a, b).normalized().toRect();  // the corners are whole numbers
+}
+
 QRect pictureToImage(const QRect &rect, const QRect &part, const Orientation &orientation)
 {
     const QPointF a = pictureToImage(QPointF(rect.topLeft()), part, orientation);
     const QPointF b = pictureToImage(QPointF(rect.x() + rect.width(), rect.y() + rect.height()), part, orientation);
-    return QRectF(a, b).normalized().toRect();  // the corners are whole numbers
+    return QRectF(a, b).normalized().toRect();
 }
 
 QImage arranged(const QImage &image, const QRect &part, const Orientation &orientation)

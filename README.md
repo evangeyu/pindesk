@@ -200,13 +200,19 @@ On a pin:
 - Drag with the left button to move it, also across to another screen in one go, even when the two differ in resolution and
   scale. The wheel zooms, and the point under the pointer stays where it is; Ctrl+0 resets the zoom; Shift+wheel changes the opacity.
 - A double click folds it into a small piece (showing what is around the point you clicked); another one unfolds it in its old place.
+- B draws boxes on it to point something out: drag to draw a red box, as many as you like. Drag the line or a corner of a box to
+  resize it. The one you have just drawn or clicked is selected: drag its inside to move it, the arrow keys move it by 1 source pixel
+  (Ctrl: by 10, Shift: resize), Delete removes it. To draw a box inside a large one, click into the large one first, which deselects
+  it. Ctrl+Z takes back one step. Enter or a double click ends it; Esc or the right button undo everything since you pressed B. Ctrl+C
+  and Ctrl+S work without Enter, too. The line is as thick as it looks when you draw it, about 3 logical pixels. Press B again to
+  change the boxes later.
 - T crops it, R turns it 90° clockwise, Alt+H and Alt+V flip it. "Restore the whole original picture" in the menu undoes all of
   that. A strip that is turned in a corner of the screen is moved so that all of it can be seen.
 - While cropping, what will be cut off is dark. Drag an edge or a corner of the frame, drag the inside to move it, or drag beside it
   (or anywhere, as long as the frame is around everything) to draw a new one. The arrow keys move it by 1 source pixel (Ctrl: by 10,
   Shift: resize). Enter or a double click crops, Esc or the right button leave the pin as it was. What is left stays where it is on
   the screen (on GNOME the desktop decides).
-- Ctrl+C copies the picture, Ctrl+S saves it: cropped and turned as you see it, in its original pixels whatever the zoom. Esc closes the pin; the right button opens the full menu. Saving writes
+- Ctrl+C copies the picture, Ctrl+S saves it: cropped, turned and with its boxes as you see it, in its original pixels whatever the zoom. Esc closes the pin; the right button opens the full menu. Saving writes
   a temporary file first and replaces the target only when that succeeded, so a failure does not damage an existing file.
   While a dialog such as "Save as" is open, the pins step aside; they return when it is closed.
 - A pin closed with Alt+F4 or from the window list counts as closed too and can be brought back.
@@ -241,7 +247,7 @@ Command line (while the background process is running, it carries out these comm
 
 Exit codes: 0 success, 1 failure, 2 wrong usage, 3 the background process is not running, 4 a capture is in progress.
 
-**What was cropped away is not gone.** The program keeps the whole image so that it can be restored: in memory while the pin exists
+**What was cropped away is not gone, and boxes do not change the image.** The program keeps the whole image so that it can be restored: in memory while the pin exists
 (also closed ones that can still be reopened), and in the session files if restoring pins is switched on. Copied and saved pictures
 do not contain it. To get rid of it for good, copy or save the cropped picture, pin that, and close the first pin.
 
@@ -287,7 +293,7 @@ full-screen windows), and `doctor` says so.
 ## Tests
 
 The unit tests (`ctest`) cover coordinate conversion, cutting the picture per screen, placing pins, the set of pins, turning
-and flipping, cropping in a pin, reading and writing the session and images, the notation of shortcuts, the selection, and that every
+and flipping, cropping in a pin, drawing boxes on it, reading and writing the session and images, the notation of shortcuts, the selection, and that every
 text has a Chinese translation.
 `test_program` starts the real program with a HOME of its own and no desktop. It checks that no data is lost when an export
 fails, the index is damaged, a folder cannot be read, coordinates are corrupted, the session is cleared, the program is
@@ -339,6 +345,8 @@ pin windows.
   installer have not been tested on Windows.
 - **Cropping, turning and flipping** (0.4.0): tested in the nested KWin at the scales 1.0, 1.475 and 1.5, but not yet by hand on
   a real KDE, GNOME or Windows desktop.
+- **Drawing boxes** (0.5.0): tested in the nested KWin at the scales 1.0, 1.475 and 1.5, but not yet by hand on a real KDE, GNOME,
+  Windows or macOS desktop.
 - **macOS**: compiled on GitHub's machines (macOS 15 and 26), where the unit tests passed too, but never used on a Mac's desktop. On
   Linux the code was checked against stand-ins for Apple's headers, and what the program
   does around it (hotkeys, permission, start through the desktop, `install` and `uninstall`) was run with stand-ins for Apple's functions.
@@ -387,7 +395,7 @@ written from scratch; none of their source code, icons or texts was copied.
 | [Flameshot](https://github.com/flameshot-org/flameshot) | Cross-platform screenshot and annotation tool, C++ / Qt | GPL-3.0-or-later | One capture session for all monitors; pinning, copying and saving can be combined; a single background process |
 | [Shutter](https://github.com/shutter-project/shutter) | Screenshot tool for Linux, Perl / GTK | GPL-3.0-or-later | Capturing through the system's portal on Wayland, and letting the user choose again instead of guessing when the target is unclear |
 
-Their annotations, screen recording, scrolling screenshots and recapturing of windows are not implemented in PinDesk.
+Of their annotations PinDesk only has boxes. Screen recording, scrolling screenshots and recapturing of windows are not implemented.
 
 ## Licence
 

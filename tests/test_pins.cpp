@@ -90,6 +90,59 @@ private slots:
         QCOMPARE(pins.find(a)->picture().cacheKey(), pins.find(a)->image.cacheKey());
     }
 
+    void boxesAreDrawnOnThePictureAndNotOnTheImage()
+    {
+        const QColor line(0xff, 0x3b, 0x30);
+        PinState s = pin(80, 60);
+        const QImage image = s.image;
+        const Box box{QRect(20, 10, 30, 25), 3};
+        const QRect inside = box.rect.adjusted(3, 3, -3, -3);
+        for (const QRect &crop : {QRect(), QRect(30, 5, 40, 40)}) {  // the second one cuts through the box
+            for (int rotation : {0, 90, 180, 270}) {
+                for (bool mirrored : {false, true}) {
+                    s.crop = crop;
+                    s.orientation = {rotation, mirrored};
+                    s.boxes = {};
+                    const QImage without = s.picture();
+                    s.boxes = {box};
+                    const QImage with = s.picture();
+                    QCOMPARE(with.size(), without.size());
+                    int drawn = 0;
+                    for (int y = 0; y < with.height(); ++y) {
+                        for (int x = 0; x < with.width(); ++x) {
+                            const QPointF at = pictureToImage(QPointF(x + 0.5, y + 0.5), s.part(), s.orientation);
+                            const QPoint px(int(at.x()), int(at.y()));
+                            const bool on = box.rect.contains(px) && !inside.contains(px);
+                            drawn += on;
+                            QCOMPARE(with.pixelColor(x, y), on ? line : without.pixelColor(x, y));
+                        }
+                    }
+                    QVERIFY(drawn > 100);
+                }
+            }
+        }
+        QCOMPARE(s.image, image);
+    }
+
+    void aChangeOfTheBoxesIsAChangeOfThePicture()
+    {
+        PinManager pins;
+        const QUuid a = pins.add(pin(80, 60));
+        QSignalSpy picture(&pins, &PinManager::pictureChanged);
+        pins.modify(a, [](PinState &st) { st.boxes = {{QRect(5, 5, 20, 20), 2}}; });
+        QCOMPARE(picture.size(), 1);
+        const qint64 key = pins.find(a)->picture().cacheKey();
+        QVERIFY(key != pins.find(a)->image.cacheKey());
+        pins.modify(a, [](PinState &st) { st.zoom = 2.0; });
+        QCOMPARE(picture.size(), 1);
+        QCOMPARE(pins.find(a)->picture().cacheKey(), key);  // made once
+        pins.close(a);
+        QVERIFY(pins.restoreLastClosed());
+        QCOMPARE(pins.find(a)->boxes, (QList<Box>{{QRect(5, 5, 20, 20), 2}}));
+        pins.modify(a, [](PinState &st) { st.boxes = {}; });
+        QCOMPARE(pins.find(a)->picture().cacheKey(), pins.find(a)->image.cacheKey());
+    }
+
     void closedPinsKeepTheirCropAndNoSecondCopy()
     {
         PinManager pins;

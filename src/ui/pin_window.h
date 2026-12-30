@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // One pin = one small borderless window. The window only views a PinState;
-// moving, zooming, collapsing, cropping, turning and transparency never change the image itself.
+// moving, zooming, collapsing, cropping, turning, boxes and transparency never change the image itself.
 #pragma once
 
 #include "core/geometry.h"
 #include "core/pin_manager.h"
 #include "ui/ghost_drag.h"
+#include "ui/pin_boxes.h"
 #include "ui/pin_crop.h"
 
 #include <QList>
@@ -50,6 +51,7 @@ public:
     bool isShownToUser() const { return m_wanted && !m_concealed && isVisible(); }
     void flash();
     QRect cropFrame() const { return m_crop ? m_crop->frame() : QRect(); }  // empty: not being cropped
+    bool isDrawingBoxes() const { return m_boxes != nullptr; }
     void closeMenu();
     // A pin dropped on another screen gets a new view there. The ghost of the drag passes from
     // the old view to the new one, which removes it when it is on screen itself.
@@ -93,9 +95,15 @@ private:
     void setOpacityValue(double opacity);
     void applyOpacity();
     QRectF viewRect() const { return QRectF(QPointF(0, 0), m_viewSize); }
-    void startCrop();
+    enum class Edit { Crop, Boxes };
+    PinEdit *edit() const;           // the one that is going on, or null
+    void startEdit(Edit what);
+    bool releaseEdit();              // of the mouse button; whether it was a drag
+    void endEdit(bool apply);
     void endCrop(bool apply);
-    void cropKey(QKeyEvent *event);
+    void endBoxes(bool keep);
+    void editKey(QKeyEvent *event);
+    void storeBoxes(const QList<Box> &boxes);
     void turn(Orientation (*step)(const Orientation &));
     void restorePicture();
     void rearrange(const PinState &next);
@@ -125,10 +133,13 @@ private:
     bool m_pressed = false;
     bool m_dragging = false;
     bool m_suppressRelease = false;  // the release that ends a double click
-    bool m_suppressMenu = false;     // the right click that ended the cropping
+    bool m_confirms = false;         // the second press of a double click during an edit
+    bool m_suppressMenu = false;     // the right click that ended an edit
     QPointF m_grab;                  // press position inside the window
 
-    std::unique_ptr<PinCrop> m_crop;  // while the pin is being cropped
+    // At most one of them, while the pin is being cropped or drawn on.
+    std::unique_ptr<PinCrop> m_crop;
+    std::unique_ptr<PinBoxes> m_boxes;
 
     GhostDrag m_drag;                // of a layer surface
     GhostList m_forNextView;

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 EvangeYu
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.22)
-project(PinDesk VERSION 0.4.0 LANGUAGES CXX)
+project(PinDesk VERSION 0.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,6 +32,7 @@ endif()
 
 # --- core: images, geometry, the pin set, session files. Qt Core and Gui only. ---------
 add_library(pd_core STATIC
+  src/core/box.cpp
   src/core/geometry.cpp
   src/core/i18n.cpp
   src/core/orientation.cpp
@@ -52,6 +53,7 @@ add_library(pd_ui STATIC
   src/ui/selection_overlay.cpp
   src/ui/selection_session.cpp
   src/ui/ghost_drag.cpp
+  src/ui/pin_boxes.cpp
   src/ui/pin_crop.cpp
   src/ui/pin_window.cpp
   src/ui/manage_panel.cpp

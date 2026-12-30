@@ -12,6 +12,7 @@
 #include <QPainterPath>
 
 #include <algorithm>
+#include <utility>
 
 namespace pd {
 
@@ -55,7 +56,12 @@ void PinCrop::moveTo(const QPointF &pos, const QRectF &view)
         m_frame = frame::resized(QRect(from, QSize(0, 0)), frame::Right | frame::Bottom, to, m_picture);
 }
 
-void PinCrop::nudge(int key, Qt::KeyboardModifiers modifiers)
+bool PinCrop::release()
+{
+    return std::exchange(m_held, Held::Nothing) != Held::Nothing && m_moved;
+}
+
+void PinCrop::key(int key, Qt::KeyboardModifiers modifiers)
 {
     if (m_held == Held::Nothing)
         frame::nudge(&m_frame, key, modifiers, m_picture);

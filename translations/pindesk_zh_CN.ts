@@ -1287,6 +1287,10 @@ It starts %2</source>
         <translation>收起到这一处	双击</translation>
     </message>
     <message>
+        <source>Draw boxes…	B</source>
+        <translation>画框标注…	B</translation>
+    </message>
+    <message>
         <source>Crop…	T</source>
         <translation>裁剪…	T</translation>
     </message>
@@ -1337,6 +1341,10 @@ It starts %2</source>
     <message>
         <source>Cancel  Esc</source>
         <translation>取消  Esc</translation>
+    </message>
+    <message>
+        <source>Drag to draw a box  ·  Enter keeps  ·  Esc discards</source>
+        <translation>拖动画框  ·  Enter 完成  ·  Esc 放弃</translation>
     </message>
     <message>
         <source>%1 × %2 pixels</source>

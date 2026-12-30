@@ -122,6 +122,31 @@ public:
         }
         return part.size() == image ? QRect() : part;
     }
+    // What was drawn on an image of this size: x, y, width, height and the line of each box.
+    QList<Box> boxes(const QSize &image)
+    {
+        const QJsonValue value = m_object.value(QStringLiteral("boxes"));
+        bool good = value.isUndefined() || value.isArray();
+        QList<Box> out;
+        for (const QJsonValue &entry : value.toArray()) {
+            const QJsonArray given = entry.toArray();
+            int numbers[5] = {};
+            bool usable = given.size() == 5;
+            for (int i = 0; i < 5; ++i) {
+                numbers[i] = given.at(i).toInt(-1);
+                usable = usable && numbers[i] >= 0;
+            }
+            const QRect rect(numbers[0], numbers[1], numbers[2], numbers[3]);
+            const int line = numbers[4];
+            if (usable && !rect.isEmpty() && QRect(QPoint(0, 0), image).contains(rect) && line > 0 && line <= qMax(image.width(), image.height()))
+                out.append({rect, line});
+            else
+                good = false;  // the others are still shown
+        }
+        if (!good)
+            m_bad.append(QStringLiteral("boxes"));
+        return out;
+    }
     int rotation()
     {
         const QJsonValue value = m_object.value(QStringLiteral("rotation"));
@@ -355,6 +380,7 @@ SessionStore::LoadResult SessionStore::load()
             s.baseSize = image.size();
         s.crop = fields.crop(image.size());
         s.orientation = {fields.rotation(), fields.flag("mirrored")};
+        s.boxes = fields.boxes(image.size());
         s.zoom = fields.number("zoom", 1.0, PinState::kMinZoom, PinState::kMaxZoom);
         s.opacity = fields.number("opacity", 1.0, PinState::kMinOpacity, 1.0);
         s.compact = fields.flag("compact");
@@ -451,7 +477,7 @@ void SessionStore::writeNow(const Snapshot &snapshot, const Kept &kept, quint64 
         o.insert(QStringLiteral("image"), QStringLiteral("images/") + idText(s.id) + QStringLiteral(".png"));
         o.insert(QStringLiteral("baseWidth"), s.baseSize.width());
         o.insert(QStringLiteral("baseHeight"), s.baseSize.height());
-        // Version 0.3 does not know these and shows the whole image as it was taken.
+        // Older versions do not know these and show the image without them.
         if (!s.crop.isEmpty()) {
             o.insert(QStringLiteral("cropX"), s.crop.x());
             o.insert(QStringLiteral("cropY"), s.crop.y());
@@ -461,6 +487,12 @@ void SessionStore::writeNow(const Snapshot &snapshot, const Kept &kept, quint64 
         if (!s.orientation.isPlain()) {
             o.insert(QStringLiteral("rotation"), s.orientation.rotation);
             o.insert(QStringLiteral("mirrored"), s.orientation.mirrored);
+        }
+        if (!s.boxes.isEmpty()) {
+            QJsonArray boxes;
+            for (const Box &box : s.boxes)
+                boxes.append(QJsonArray{box.rect.x(), box.rect.y(), box.rect.width(), box.rect.height(), box.line});
+            o.insert(QStringLiteral("boxes"), boxes);
         }
         o.insert(QStringLiteral("zoom"), s.zoom);
         o.insert(QStringLiteral("opacity"), s.opacity);

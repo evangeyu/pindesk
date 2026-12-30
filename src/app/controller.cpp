@@ -1848,6 +1848,10 @@ QJsonObject Controller::stateJson() const
         o.insert(QStringLiteral("crop"), QJsonArray{part.x(), part.y(), part.width(), part.height()});
         o.insert(QStringLiteral("rotation"), s->orientation.rotation);
         o.insert(QStringLiteral("mirrored"), s->orientation.mirrored);
+        QJsonArray boxes;
+        for (const Box &box : s->boxes)
+            boxes.append(QJsonArray{box.rect.x(), box.rect.y(), box.rect.width(), box.rect.height(), box.line});
+        o.insert(QStringLiteral("boxes"), boxes);
         o.insert(QStringLiteral("zoom"), s->zoom);
         o.insert(QStringLiteral("opacity"), s->opacity);
         o.insert(QStringLiteral("compact"), s->compact);
@@ -1855,6 +1859,8 @@ QJsonObject Controller::stateJson() const
         o.insert(QStringLiteral("shown"), window && window->isShownToUser());
         if (const QRect frame = window ? window->cropFrame() : QRect(); !frame.isEmpty())
             o.insert(QStringLiteral("cropFrame"), QJsonArray{frame.x(), frame.y(), frame.width(), frame.height()});
+        if (window && window->isDrawingBoxes())
+            o.insert(QStringLiteral("drawingBoxes"), true);
         pins.append(o);
     }
     root.insert(QStringLiteral("pins"), pins);

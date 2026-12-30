@@ -32,6 +32,7 @@ Orientation flippedVertically(const Orientation &now);    // top and bottom
 QSize pictureSize(const QRect &part, const Orientation &orientation);
 QPointF imageToPicture(const QPointF &point, const QRect &part, const Orientation &orientation);
 QPointF pictureToImage(const QPointF &point, const QRect &part, const Orientation &orientation);
+QRect imageToPicture(const QRect &rect, const QRect &part, const Orientation &orientation);
 QRect pictureToImage(const QRect &rect, const QRect &part, const Orientation &orientation);
 
 // Makes the picture out of the image.

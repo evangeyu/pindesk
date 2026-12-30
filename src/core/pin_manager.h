@@ -4,6 +4,7 @@
 // window backend changed); the entries here stay until the user closes them.
 #pragma once
 
+#include "core/box.h"
 #include "core/orientation.h"
 
 #include <QHash>
@@ -27,10 +28,11 @@ struct PinState {
     static constexpr double kMinOpacity = 0.2;
 
     QUuid id;
-    QImage image;             // original pixels; never scaled, dimmed, cropped or turned
+    QImage image;             // original pixels; never scaled, dimmed, cropped, turned or drawn on
     QSizeF baseSize;          // logical size of the whole image at zoom 1
     QRect crop;               // the part of the image that is shown; empty: all of it
     Orientation orientation;  // how that part is mirrored and turned
+    QList<Box> boxes;         // drawn on it, the last one on top
     double zoom = 1.0;
     double opacity = 1.0;
     bool compact = false;
@@ -41,7 +43,7 @@ struct PinState {
     QSize screenSize;         // size of that screen when the position was recorded
     int order = 0;
 
-    // What the user sees: the image, cropped and turned.
+    // What the user sees: the image, cropped and turned, with the boxes.
     QRect part() const { return crop.isEmpty() ? image.rect() : crop; }
     bool isRearranged() const { return !crop.isEmpty() || !orientation.isPlain(); }
     QSize pictureSize() const { return pd::pictureSize(part(), orientation); }
@@ -59,6 +61,7 @@ private:
         qint64 of = 0;  // QImage::cacheKey() of the image
         QRect part;
         Orientation orientation;
+        QList<Box> boxes;
     };
     mutable Made m_made;
 };
@@ -97,7 +100,7 @@ signals:
     void added(const QUuid &id);
     void removed(const QUuid &id);
     void changed(const QUuid &id);
-    void pictureChanged(const QUuid &id);            // cropped, turned or restored; comes before changed()
+    void pictureChanged(const QUuid &id);            // cropped, turned, drawn on or restored; comes before changed()
     void visibilityChanged();
 
 private:

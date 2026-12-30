@@ -127,13 +127,18 @@ void paint(QPainter &p, const QRectF &shown, bool handles)
     }
 }
 
-void paintSize(QPainter &p, const QRectF &label, const QSize &pixels)
+void paintLabel(QPainter &p, const QRectF &label, const QString &text)
 {
     p.setPen(Qt::NoPen);
     p.setBrush(kLabel);
     p.drawRoundedRect(label, 4, 4);
     p.setPen(Qt::white);
-    p.drawText(label, Qt::AlignCenter, i18n("%1 × %2 pixels").arg(pixels.width()).arg(pixels.height()));
+    p.drawText(label, Qt::AlignCenter, text);
+}
+
+void paintSize(QPainter &p, const QRectF &label, const QSize &pixels)
+{
+    paintLabel(p, label, i18n("%1 × %2 pixels").arg(pixels.width()).arg(pixels.height()));
 }
 
 }  // namespace pd::frame

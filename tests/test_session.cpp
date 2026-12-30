@@ -487,13 +487,14 @@ private slots:
         a.image.setPixelColor(5, 10, Qt::blue);
         a.crop = QRect(5, 10, 20, 12);
         a.orientation = {270, true};
+        a.boxes = {{QRect(6, 11, 10, 9), 2}, {QRect(0, 0, 40, 30), 3}};
         const PinState b = pin(Qt::blue);
         savedSession(dir, {a, b});
         // The file on the disk is the whole image, so everything can be restored later.
         QCOMPARE(QImage(imageOf(dir, a)).size(), QSize(40, 30));
         // A pin nobody has touched has the same record as before.
         const QJsonArray records = QJsonDocument::fromJson(bytesOf(indexOf(dir))).object().value(QStringLiteral("pins")).toArray();
-        for (const char *name : {"cropX", "cropY", "cropWidth", "cropHeight", "rotation", "mirrored"}) {
+        for (const char *name : {"cropX", "cropY", "cropWidth", "cropHeight", "rotation", "mirrored", "boxes"}) {
             QVERIFY2(records.at(0).toObject().contains(QLatin1String(name)), name);
             QVERIFY2(!records.at(1).toObject().contains(QLatin1String(name)), name);
         }
@@ -504,6 +505,7 @@ private slots:
         const PinState &s = loaded.snapshot.pins.at(0);
         QCOMPARE(s.crop, a.crop);
         QVERIFY(s.orientation == a.orientation);
+        QCOMPARE(s.boxes, a.boxes);
         QCOMPARE(s.image.size(), QSize(40, 30));
         QCOMPARE(s.picture(), a.picture());
         QCOMPARE(s.fullSize(), a.fullSize());
@@ -576,6 +578,44 @@ private slots:
         QCOMPARE(loaded.warnings.size(), bad.isEmpty() ? 0 : 1);
         if (!bad.isEmpty())
             QVERIFY2(loaded.warnings.first().contains(bad), qPrintable(loaded.warnings.first()));
+    }
+
+    void aBadBoxIsLeftOutAndTheOthersStay_data()
+    {
+        QTest::addColumn<QJsonValue>("boxes");
+        QTest::addColumn<int>("left");
+        const QJsonArray good{1, 2, 20, 15, 3};
+        QTest::newRow("too wide") << QJsonValue(QJsonArray{good, QJsonArray{30, 0, 11, 5, 1}}) << 1;
+        QTest::newRow("negative") << QJsonValue(QJsonArray{QJsonArray{-1, 0, 5, 5, 1}, good}) << 1;
+        QTest::newRow("empty") << QJsonValue(QJsonArray{good, QJsonArray{3, 3, 0, 5, 1}}) << 1;
+        QTest::newRow("huge") << QJsonValue(QJsonArray{good, QJsonArray{5, 5, 2147483647, 2147483647, 1}}) << 1;
+        QTest::newRow("a fraction") << QJsonValue(QJsonArray{good, QJsonArray{1.5, 0, 5, 5, 1}}) << 1;
+        QTest::newRow("no line") << QJsonValue(QJsonArray{good, QJsonArray{1, 0, 5, 5, 0}}) << 1;
+        QTest::newRow("a huge line") << QJsonValue(QJsonArray{good, QJsonArray{1, 0, 5, 5, 2147483647}}) << 1;
+        QTest::newRow("incomplete") << QJsonValue(QJsonArray{good, QJsonArray{1, 0, 5, 5}}) << 1;
+        QTest::newRow("too much") << QJsonValue(QJsonArray{good, QJsonArray{1, 0, 5, 5, 1, 1}}) << 1;
+        QTest::newRow("not a box") << QJsonValue(QJsonArray{good, QStringLiteral("box")}) << 1;
+        QTest::newRow("not a list") << QJsonValue(7) << 0;
+    }
+
+    void aBadBoxIsLeftOutAndTheOthersStay()
+    {
+        QFETCH(QJsonValue, boxes);
+        QFETCH(int, left);
+        QTemporaryDir dir;
+        savedSession(dir, {pin(Qt::red)});
+        QJsonObject root = QJsonDocument::fromJson(bytesOf(indexOf(dir))).object();
+        QJsonObject record = root.value(QStringLiteral("pins")).toArray().at(0).toObject();
+        record.insert(QStringLiteral("boxes"), boxes);
+        root.insert(QStringLiteral("pins"), QJsonArray{record});
+        overwrite(indexOf(dir), QJsonDocument(root).toJson());
+
+        SessionStore store(dir.path());
+        const SessionStore::LoadResult loaded = store.load();
+        QCOMPARE(loaded.snapshot.pins.size(), 1);
+        QCOMPARE(loaded.snapshot.pins.first().boxes, left ? (QList<Box>{{QRect(1, 2, 20, 15), 3}}) : QList<Box>());
+        QCOMPARE(loaded.warnings.size(), 1);
+        QVERIFY2(loaded.warnings.first().contains(QLatin1String("boxes")), qPrintable(loaded.warnings.first()));
     }
 
     void clearLeavesFilesWithSimilarNames()

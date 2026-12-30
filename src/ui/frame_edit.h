@@ -10,6 +10,7 @@
 #include <QRect>
 #include <QRectF>
 #include <QSize>
+#include <QString>
 #include <Qt>
 
 class QPainter;
@@ -32,6 +33,7 @@ bool nudge(QRect *frame, int key, Qt::KeyboardModifiers modifiers, const QSize &
 
 // The line around it; with the eight handles when it can be changed.
 void paint(QPainter &p, const QRectF &shown, bool handles);
+void paintLabel(QPainter &p, const QRectF &label, const QString &text);
 void paintSize(QPainter &p, const QRectF &label, const QSize &pixels);
 
 }  // namespace pd::frame

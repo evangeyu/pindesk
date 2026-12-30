@@ -1690,7 +1690,7 @@ def scenario_crop(t):
     # From the menu, the pin has the keyboard at once.
     t.input.click(x, y, fakeinput.BTN_RIGHT)
     t.wait(lambda: any(w["popup"] for w in t.windows()), "the menu")
-    for _ in range(6):  # "Original size" is grey and is passed over
+    for _ in range(7):  # "Original size" is grey and is passed over
         t.input.tap(fakeinput.KEY_DOWN)
     t.input.tap(fakeinput.KEY_ENTER)
     t.wait(lambda: crop_frame(t), "the entry for cropping", 3)
@@ -1811,7 +1811,7 @@ def scenario_crop_session(t):
     # The cropped part is still there.
     t.input.click(S1_X + open_pin["x"] + 100, open_pin["y"] + 200, fakeinput.BTN_RIGHT)
     t.wait(lambda: any(w["popup"] for w in t.windows()), "the menu")
-    for _ in range(10):
+    for _ in range(11):
         t.input.tap(fakeinput.KEY_DOWN)
     t.input.tap(fakeinput.KEY_ENTER)
     t.wait(lambda: t.pins()[0]["imageWidth"] == 600, "the entry that restores the picture", 3)
@@ -1820,6 +1820,111 @@ def scenario_crop_session(t):
             (600, 450, 0, False, [0, 0, 600, 450]), "all is back")
     width, height, pixel = t.saved(1)
     t.pattern("the whole original picture", pixel, width, height, (150, 150), 1, normal, tolerance=1, step=3)
+
+
+def scenario_boxes(t):
+    """Boxes drawn on a pin are on the screen, in the saved file and in the session, pixel for pixel."""
+    import fakeinput
+    import kwinshot
+    red = (255, 59, 48)
+
+    def on_line(box, x, y):
+        bx, by, bw, bh, line = box
+        return bx <= x < bx + bw and by <= y < by + bh and not (bx + line <= x < bx + bw - line and by + line <= y < by + bh - line)
+
+    def is_right(label, pixel, width, height, origin, index, boxes, skip=None):
+        """The lines and nothing else on top of the captured pattern."""
+        near = [(x - 2, y - 2, w + 4, h + 4, line + 4) for x, y, w, h, line in boxes]
+        t.pattern("%s: the picture" % label, pixel, width, height, origin, index, normal, tolerance=1, step=3,
+                  skip=lambda x, y: any(on_line(box, x, y) for box in near) or (skip and skip(x, y)))
+        for x, y, w, h, line in boxes:
+            points = [(x + i, y + j) for i in range(0, w, 5) for j in (0, line - 1, h - line, h - 1)]
+            points += [(x + i, y + j) for j in range(0, h, 5) for i in (0, line - 1, w - line, w - 1)]
+            points = [p for p in points if not (skip and skip(*p))]
+            wrong = [(p, pixel(*p)) for p in points if max(abs(a - b) for a, b in zip(pixel(*p), red)) > 2]
+            t.check(points and not wrong, "%s: the line of %s at %d places, wrong: %s" % (label, (x, y, w, h), len(points), wrong[:3]))
+
+    def draw_on(label, screen, left, scale, index):
+        t.begin_capture()
+        t.input.drag(left + 100, 100, left + 400, 300)
+        pin = t.wait_pins(1)[0]
+        beside = t.start_pattern(alternative=True)
+        x, y = left + pin["x"], pin["y"]
+        t.input.click(x + 150, y + 100)
+        t.input.tap(fakeinput.KEY_B)
+        t.wait(lambda: t.pins()[0].get("drawingBoxes"), "the drawing to begin", 3)
+        t.input.drag(x + 30, y + 40, x + 130, y + 110)
+        t.input.drag(x + 250, y + 170, x + 170, y + 60)
+        t.input.drag(x + 210, y + 120, x + 220, y + 130)
+        t.input.tap(fakeinput.KEY_RIGHT)
+        time.sleep(0.2)
+        t.input.drag(x + 20, y + 150, x + 60, y + 190)
+        t.input.tap(fakeinput.KEY_DELETE)
+        time.sleep(0.2)
+        t.equal(len(t.pins()[0]["boxes"]), 2, "%s: two drawn, a third one deleted" % label)
+        t.input.tap(fakeinput.KEY_Z, modifiers=(fakeinput.KEY_LEFTCTRL,))
+        time.sleep(0.2)
+        t.equal(len(t.pins()[0]["boxes"]), 3, "Ctrl+Z brings it back")
+        t.input.tap(fakeinput.KEY_ENTER)
+        t.wait(lambda: "drawingBoxes" not in t.pins()[0], "the drawing to end", 3)
+        now = t.pins()[0]
+        boxes = now["boxes"]
+        for box, wanted in zip(boxes, ((30, 40, 100, 70), (180, 70, 80, 110), (20, 150, 40, 40))):
+            t.check(all(abs(a - b * scale) <= 3 for a, b in zip(box, wanted)) and abs(box[4] - 3 * scale) <= 0.51,
+                    "%s: a box where the mouse was: %s" % (label, box))
+        t.equal({k: v for k, v in now.items() if k != "boxes"}, {k: v for k, v in pin.items() if k != "boxes"}, "the pin itself is as it was")
+
+        ox, oy = round(100 * scale), round(100 * scale)
+        width, height, pixel = t.saved(1)
+        t.equal((width, height), (pin["imageWidth"], pin["imageHeight"]), "size of the file")
+        is_right("%s, saved" % label, pixel, width, height, (ox, oy), index, boxes)
+        t.input.move(left + 700, 600)
+        time.sleep(0.3)
+        shot = kwinshot.screen(screen)
+        edge = lambda px, py: px < 3 or py < 3 or px >= width - 3 or py >= height - 3  # noqa: E731
+        is_right("%s, on the screen" % label, lambda px, py: shot.rgb(ox + px, oy + py), width, height, (ox, oy), index, boxes, edge)
+        t.stop(beside)
+        return boxes
+
+    boxes = draw_on("scale 1.0", S0, 0, 1.0, 0)
+
+    # Esc takes back what was drawn since B, and only that.
+    pin = t.pins()[0]
+    t.input.click(pin["x"] + 150, pin["y"] + 20)
+    t.input.tap(fakeinput.KEY_B)
+    t.input.drag(pin["x"] + 140, pin["y"] + 10, pin["x"] + 165, pin["y"] + 50)
+    t.wait(lambda: len(t.pins()[0]["boxes"]) == 4, "one more box", 3)
+    t.input.tap(fakeinput.KEY_ESC)
+    t.wait(lambda: "drawingBoxes" not in t.pins()[0], "the drawing to end", 3)
+    t.equal(t.pins()[0]["boxes"], boxes, "Esc leaves the boxes from before")
+
+    # From the menu, the pin has the keyboard at once.
+    t.input.click(pin["x"] + 150, pin["y"] + 20, fakeinput.BTN_RIGHT)
+    t.wait(lambda: any(w["popup"] for w in t.windows()), "the menu")
+    for _ in range(6):  # "Original size" is grey and is passed over
+        t.input.tap(fakeinput.KEY_DOWN)
+    t.input.tap(fakeinput.KEY_ENTER)
+    t.wait(lambda: t.pins()[0].get("drawingBoxes"), "the entry for drawing", 3)
+    time.sleep(0.3)
+    t.input.tap(fakeinput.KEY_ENTER)
+    t.wait(lambda: "drawingBoxes" not in t.pins()[0], "Enter to end it", 3)
+
+    t.stop_app()
+    t.start_app()
+    t.equal(t.wait_pins(1)[0]["boxes"], boxes, "after a restart")
+    width, height, pixel = t.saved(1)
+    is_right("the restored pin", pixel, width, height, (100, 100), 0, boxes)
+    t.cli("close", "all")
+    t.wait_pins(0)
+
+    draw_on("scale 1.5", S1, S1_X, 1.5, 1)
+    t.cli("close", "all")
+    t.wait_pins(0)
+    t.layout("output.2.scale.1.475")
+    try:
+        draw_on("scale 1.475", S1, S1_X, 1.475, 1)
+    finally:
+        t.layout("output.2.scale.1.5")
 
 
 def scenario_files(t):
@@ -2371,6 +2476,7 @@ NORMAL_SET = [
     ("crop", scenario_crop, None, None, None),
     ("turn", scenario_turn, None, None, None),
     ("crop-session", scenario_crop_session, None, None, "[session]\nrestore=true\n"),
+    ("boxes", scenario_boxes, None, None, "[session]\nrestore=true\n"),
     ("files", scenario_files, None, None, None),
     ("shortcuts", scenario_shortcuts, None, None, None),
     ("shortcuts-configured", scenario_shortcuts_configured, None, None,

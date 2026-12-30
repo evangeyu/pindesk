@@ -121,6 +121,7 @@ private slots:
                 const QRect kept = pictureToImage(wanted, part, o);
                 QVERIFY(part.contains(kept));
                 QCOMPARE(arranged(image, kept, o), picture.copy(wanted));
+                QCOMPARE(imageToPicture(kept, part, o), wanted);
             }
         }
     }
