@@ -1881,6 +1881,57 @@ def scenario_real_shortcuts(t):
     t.equal(t.cli("list").returncode, 3, "and the key starts nothing any more")
 
 
+def scenario_real_portal_restarted(t):
+    """The system's own portal ends and is started again while the program runs."""
+    import dbus
+    import fakeinput
+    import signal
+    bus = dbus.SessionBus()
+    driver = dbus.Interface(bus.get_object("org.freedesktop.DBus", "/org/freedesktop/DBus"), "org.freedesktop.DBus")
+
+    def key_starts_capture():
+        t.input.move(1180, 700)
+        t.input.tap(fakeinput.KEY_1, modifiers=(fakeinput.KEY_LEFTCTRL, fakeinput.KEY_LEFTALT))
+        try:
+            t.wait_stage("selecting", 3)
+        except Failure:
+            return False
+        t.cli("cancel")
+        t.wait_stage("idle")
+        return True
+
+    result = t.cli("install")
+    t.equal(result.returncode, 0, "install: %s" % (result.stderr.strip() or result.stdout.strip()))
+    d = t.shortcuts_settled(30)
+    t.equal(d["shortcutState"], "active", "registered with the real portal: %s" % d["shortcuts"])
+    t.check(key_starts_capture(), "Ctrl+Alt+1 starts a capture")
+
+    # What a restart of the service does: the process ends and gives the name up, a new one takes it.
+    before = str(bus.get_name_owner(PORTAL_NAME))
+    pid = int(driver.GetConnectionUnixProcessID(before))
+    t.equal(os.path.basename(os.readlink("/proc/%d/exe" % pid)), "xdg-desktop-portal", "the portal is the system's own")
+    os.kill(pid, signal.SIGTERM)
+
+    def back():
+        if not bus.name_has_owner(PORTAL_NAME):
+            driver.StartServiceByName(PORTAL_NAME, dbus.UInt32(0))  # unless another program's call has started it already
+            return False
+        return str(bus.get_name_owner(PORTAL_NAME)) != before
+    t.wait(back, "the portal to be back", 30)
+    t.check(int(driver.GetConnectionUnixProcessID(bus.get_name_owner(PORTAL_NAME))) != pid, "a new portal process has the name")
+
+    # The new portal knows neither the program nor its session until the program says again who it is.
+    t.wait(key_starts_capture, "Ctrl+Alt+1 to start a capture again", 20)
+    t.check(True, "the key works again, and the program was not restarted for it")
+    d = t.shortcuts_settled(30)
+    t.equal(d["shortcutState"], "active", "registered with the new portal")
+    t.equal({b["id"]: b["trigger"] for b in d["shortcutBindings"]}, DEFAULT_KEYS, "same keys")
+    t.check(not d["shortcutsJustBound"], "KDE was not asked to bind again (its settings page is not opened a second time)")
+
+    result = t.cli("uninstall")
+    t.equal(result.returncode, 0, "uninstall: %s" % (result.stderr.strip() or result.stdout.strip()))
+
+
 def scenario_real_alt_f4(t):
     """The real key, handled by KWin itself."""
     import fakeinput
@@ -2112,6 +2163,7 @@ RESTRICTED_SET = [
 ]
 REAL_PORTAL_SET = [
     ("real-shortcuts", scenario_real_shortcuts, None, None, None),
+    ("real-portal-restarted", scenario_real_portal_restarted, None, None, None),
     ("real-alt-f4", scenario_real_alt_f4, None, None, None),
 ]
 

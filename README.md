@@ -297,7 +297,8 @@ The second one keeps KWin's permission checks on and verifies that the program f
 gets it after `install-desktop`.
 The third one uses no stand-in. It starts the system's own xdg-desktop-portal, KDE's portal backend and KDE's shortcut service in
 the nested session, really presses Ctrl+Alt+1 and Ctrl+Alt+2 after `install`, and checks after `uninstall` that the keys are gone
-from KDE. It also really presses Alt+F4 on pins and on the selection.
+from KDE. It ends the portal's process while the program runs and checks that Ctrl+Alt+1 works again once a new one has started.
+It also really presses Alt+F4 on pins and on the selection.
 They need `kwin_wayland`, `kscreen-doctor`, `dbus-run-session` and the Python 3 modules `dbus` and `gi`.
 
 Environment variables: `PINDESK_CAPTURE_BACKEND=kwin|portal|qt` forces the capture method, `PINDESK_LAYER_SHELL=0|1` the kind of

@@ -242,7 +242,8 @@ python3 tests/desktop/run_nested.py --real-portal
 其中 `gnome-` 开头的几个场景让它照 GNOME Shell 的规则办事：没有焦点就拒绝询问授权，并记住用户允许还是不允许。
 第二条保留 KWin 的权限检查，验证"未授权时退回 Portal、`install-desktop` 之后获得授权"。
 第三条不用模拟服务：在嵌套会话里启动系统自己的 xdg-desktop-portal、KDE 的门户后端和快捷键服务，
-`install` 之后真的按下 Ctrl+Alt+1、Ctrl+Alt+2，再 `uninstall` 检查 KDE 里的按键已经清掉；另外对贴图和选区真的按 Alt+F4。
+`install` 之后真的按下 Ctrl+Alt+1、Ctrl+Alt+2，再 `uninstall` 检查 KDE 里的按键已经清掉；
+程序运行期间结束门户进程，检查新的门户起来后 Ctrl+Alt+1 重新生效；另外对贴图和选区真的按 Alt+F4。
 需要 `kwin_wayland`、`kscreen-doctor`、`dbus-run-session` 和 python3 的 `dbus`、`gi` 模块。
 
 环境变量：`PINDESK_CAPTURE_BACKEND=kwin|portal|qt` 强制取图方式，`PINDESK_LAYER_SHELL=0|1` 强制贴图窗口方式。
