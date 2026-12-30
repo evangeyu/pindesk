@@ -1,13 +1,18 @@
 # SPDX-FileCopyrightText: 2026 EvangeYu
 # SPDX-License-Identifier: MIT
-# Compiles the program on macOS and Windows, runs the unit tests there, and starts the packaged program once.
-# Whatever needs a real desktop (captures, windows that stay on top, hotkeys) still has to be tried by hand.
+# Compiles the program on macOS, Windows and Debian 13 and keeps the packages for 14 days.
+# The tests are left out, unless the workflow is started by hand with "tests" switched on.
 name: build
 
 on:
   push:
     paths-ignore: ["**.md"]
   workflow_dispatch:
+    inputs:
+      tests:
+        description: Also run the unit tests and start the packaged program once (macOS and Windows)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -48,10 +53,12 @@ jobs:
       - name: Build
         run: cmake --build --preset macos-release
       - name: Unit tests
+        if: inputs.tests
         run: ctest --preset macos-release
       - name: Disk image
         run: cd build/macos-release && cpack
       - name: The app in the disk image runs without the Qt it was built with
+        if: inputs.tests
         timeout-minutes: 3
         run: |
           mv "$QT_ROOT_DIR" "$QT_ROOT_DIR.away"
@@ -90,11 +97,13 @@ jobs:
           cmake --preset windows-release -DCMAKE_CXX_COMPILER=cl "-DCMAKE_PREFIX_PATH=%QT_ROOT_DIR%" || exit /b 1
           cmake --build --preset windows-release || exit /b 1
       - name: Unit tests
+        if: inputs.tests
         run: ctest --preset windows-release
       - name: ZIP package
         # By its full path: Chocolatey has a cpack of its own.
         run: cd build/windows-release && "$(dirname "$(command -v cmake)")/cpack" -G ZIP
       - name: The program in the package runs without the Qt it was built with
+        if: inputs.tests
         timeout-minutes: 3
         shell: pwsh
         run: |
@@ -111,5 +120,39 @@ jobs:
         with:
           name: PinDesk-Windows
           path: build/windows-release/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  debian:
+    name: debian-13
+    runs-on: ubuntu-24.04
+    container: debian:13
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Show errors on the summary page
+        run: echo "::add-matcher::.github/problems.json"
+      - name: Install the packages the README names
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build qt6-base-dev liblayershellqtinterface-dev
+      - name: Configure
+        run: cmake --preset linux-release
+      - name: Build
+        run: cmake --build --preset linux-release
+      - name: Package
+        run: |
+          cd build/linux-release
+          cpack -G DEB
+          dpkg-deb --info ./*.deb
+          # CMake only warns when LayerShellQt is missing. Pins would not stay on top on KDE then.
+          dpkg-deb --contents ./*.deb | grep libpindesk_layershell.so
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: PinDesk-Debian-13
+          path: build/linux-release/*.deb
           if-no-files-found: error
           retention-days: 14

@@ -4,7 +4,7 @@
 
 截一块屏幕，原位贴在桌面上，一直置顶，直到你关掉它。
 C++20 + Qt 6 Widgets + CMake，Linux（KDE Plasma Wayland 为主）和 Windows 共用一套代码。
-macOS 14 及以上的部分已经写好，但从来没有在 Mac 上编译或运行过。
+macOS 14 及以上的部分能编译，但还没有在 Mac 上用过。
 可以和 SETUNA2 同时存在，互不读写配置和缓存。
 
 本项目由 Claude 制作，按 [MIT](LICENSE) 许可发布。设计时参考了六个开源截图项目，见[参考项目](#参考项目)。
@@ -266,8 +266,9 @@ python3 tests/desktop/run_nested.py --real-portal
 程序运行期间结束门户进程，检查新的门户起来后 Ctrl+Alt+1 重新生效；另外对贴图和选区真的按 Alt+F4。
 需要 `kwin_wayland`、`kscreen-doctor`、`dbus-run-session` 和 python3 的 `dbus`、`gi` 模块。
 
-每次推送（只改文档的除外），GitHub 会在 macOS 和 Windows 上编译程序，跑 `test_program` 以外的单元测试，把打好的包启动一次，
-并把磁盘映像和 ZIP 保留 14 天（`.github/workflows/build.yml`）。截图、窗口置顶、热键这些要真实桌面的部分不在其中。
+每次推送（只改文档的除外），GitHub 会在 macOS、Windows 和 Debian 13 上编译程序，并把磁盘映像、ZIP 和 deb 保留 14 天
+（`.github/workflows/build.yml`）。默认不跑测试；手动运行并打开 "tests" 时，才在 macOS 和 Windows 上跑 `test_program` 以外的单元测试，
+并把打好的包启动一次。
 
 环境变量：`PINDESK_CAPTURE_BACKEND=kwin|portal|qt` 强制取图方式，`PINDESK_LAYER_SHELL=0|1` 强制贴图窗口方式。
 
@@ -276,7 +277,7 @@ python3 tests/desktop/run_nested.py --real-portal
 - **Windows**：0.3.0 已在 Windows（MSVC 2022 + Qt 6.8.3，单屏）编译、通过单元测试、打出 ZIP 包并实测常驻进程、托盘、管理窗口避让与截图选区；
   开始菜单、自启动、注册表设置清理和热键设置在 0.2.0 上实测过。Windows 下的多显示器混合缩放、拔插显示器、注销重登自启动和 NSIS 安装包没有实测。
 - **裁剪、旋转、翻转**（0.4.0）：在嵌套 KWin 里按 1.0、1.475、1.5 三种缩放测过，还没有在真实的 KDE、GNOME、Windows 桌面上手动试过。
-- **macOS**：从来没有在 Mac 上编译或运行过。在 Linux 上用替身头文件检查过代码的类型，用替身函数跑过外围流程
+- **macOS**：在 GitHub 的机器（macOS 15 和 26）上编译过，单元测试也通过了，但还没有在 Mac 的桌面上用过。在 Linux 上用替身头文件检查过代码的类型，用替身函数跑过外围流程
   （热键、授权提示、由桌面启动、`install` 和 `uninstall`）。
 - **X11**：没有运行过。
 - **真实 portal 的取图**：Portal 取图这条路是用一个模拟的 portal 服务测的（它返回嵌套 KWin 的整桌面图）；

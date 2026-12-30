@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 Capture a region of the screen and pin it to the desktop, in place and always on top, until you close it.
 C++20 + Qt 6 Widgets + CMake, one code base for Linux (mainly KDE Plasma on Wayland) and Windows. The part for macOS 14 and newer
-is written, but it has never been compiled or run on a Mac.
+compiles, but it has not been used on a Mac yet.
 It can be used next to SETUNA2; neither reads or writes the other's settings or caches.
 
 This project was made by Claude and is released under the [MIT](LICENSE) licence. Six open-source screenshot projects
@@ -323,9 +323,9 @@ from KDE. It ends the portal's process while the program runs and checks that Ct
 It also really presses Alt+F4 on pins and on the selection.
 They need `kwin_wayland`, `kscreen-doctor`, `dbus-run-session` and the Python 3 modules `dbus` and `gi`.
 
-On every push that changes more than documents, GitHub compiles the program on macOS and Windows, runs the unit tests there except
-`test_program`, starts the packaged program once and keeps the disk image and the ZIP for 14 days (`.github/workflows/build.yml`).
-What needs a real desktop, such as captures, windows that stay on top and hotkeys, is not covered by that.
+On every push that changes more than documents, GitHub compiles the program on macOS, Windows and Debian 13 and keeps the disk image,
+the ZIP and the deb for 14 days (`.github/workflows/build.yml`). It runs no tests, unless the workflow is started by hand with "tests"
+switched on: then the unit tests except `test_program` run on macOS and Windows, and the packaged program is started once.
 
 Environment variables: `PINDESK_CAPTURE_BACKEND=kwin|portal|qt` forces the capture method, `PINDESK_LAYER_SHELL=0|1` the kind of
 pin windows.
@@ -339,7 +339,8 @@ pin windows.
   installer have not been tested on Windows.
 - **Cropping, turning and flipping** (0.4.0): tested in the nested KWin at the scales 1.0, 1.475 and 1.5, but not yet by hand on
   a real KDE, GNOME or Windows desktop.
-- **macOS**: never compiled or run on a Mac. On Linux the code was checked against stand-ins for Apple's headers, and what the program
+- **macOS**: compiled on GitHub's machines (macOS 15 and 26), where the unit tests passed too, but never used on a Mac's desktop. On
+  Linux the code was checked against stand-ins for Apple's headers, and what the program
   does around it (hotkeys, permission, start through the desktop, `install` and `uninstall`) was run with stand-ins for Apple's functions.
 - **X11**: never run.
 - **Captures through the real portal**: this path was tested with a stand-in portal that returns the nested KWin's whole desktop.

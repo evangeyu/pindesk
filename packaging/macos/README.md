@@ -2,10 +2,12 @@
 
 English | [简体中文](README.zh-CN.md)
 
-**This part has never been compiled or run on a Mac.** The code was written on Linux from Apple's headers and Qt's source, and
-checked there as far as that is possible (types against stand-ins for Apple's headers, the program flow with stand-ins for Apple's
-functions, the build files with a pretended macOS target). Expect the first build to need corrections. The list at the end says
-what to look at.
+**This part has not been used on a Mac yet.** The code was written on Linux from Apple's headers and Qt's source. It compiles on
+GitHub's machines with macOS 15 (Xcode 16) and macOS 26 (Xcode 26), and the unit tests passed there. Captures, windows that stay on
+top, hotkeys and the permission have never been tried. The list at the end says what to look at.
+
+Every run of the workflow "build" on GitHub keeps a disk image for 14 days, for Apple silicon and Intel. With that nothing has to be
+compiled; what is said below under "Signing" about other Macs applies to it.
 
 Needed: macOS 14 or newer, Xcode 15 or newer, CMake, Ninja, and Qt 6.8 for macOS.
 
