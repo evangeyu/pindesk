@@ -15,6 +15,12 @@ Screenshot: it answers like the system would, with images taken from the nested 
   link       like workspace, but the reply names a symbolic link to such a picture
   locked     like workspace, but the folder of the new picture does not let anybody remove it
   garbage    a fresh file that is not an image
+  refuse     the request fails (code 2), as when a desktop cannot take the picture
+  slow       like workspace, but only after a second
+  gnome      like GNOME Shell: the first request needs the user's permission, and that question is
+             refused at once (code 2) unless the asking program has the focus; here the user says
+             yes after a moment, and the answer is remembered
+  gnome-deny the same, but the user says no; an interactive request still works
 
 Host registry and GlobalShortcuts: modelled on xdg-desktop-portal 1.20 with the KDE backend.
 An application can only register under a desktop id that has a launcher entry; bindings are
@@ -85,13 +91,21 @@ class Portal(dbus.service.Object):
         self.saved = {}         # app id -> {shortcut id: {"description", "trigger_description"}}
         self.binds = []         # every BindShortcuts call: [[id, description, preferred_trigger], ...]
         self.refused = []       # registrations that were turned down
+        self.blind = 0          # so many registrations still miss a launcher entry that is there
+        self.shots = []         # every Screenshot call: interactive or not
+        self.unfocused = 0      # permission questions refused because another program had the focus
+        self.dialogs = 0        # permission questions shown to the user
+        self.permission = None  # the user's remembered answer
+        self.scripts = 0
+        self.on_active = None
 
     # --- org.freedesktop.host.portal.Registry -------------------------------------------
     @dbus.service.method("org.freedesktop.host.portal.Registry", in_signature="sa{sv}", out_signature="",
                          sender_keyword="sender")
     def Register(self, app_id, options, sender=None):
         entry = os.path.join(os.environ["HOME"], ".local/share/applications", "%s.desktop" % app_id)
-        if sender in self.spoke or sender in self.app_ids or not os.path.exists(entry):
+        unseen, self.blind = self.blind > 0, max(0, self.blind - 1)
+        if sender in self.spoke or sender in self.app_ids or unseen or not os.path.exists(entry):
             self.refused.append(str(app_id))
             LOG.write("Register %s refused\n" % app_id)
             raise dbus.DBusException("Could not register app ID: App info not found for '%s'" % app_id,
@@ -169,15 +183,41 @@ class Portal(dbus.service.Object):
         pass
 
     # --- what the test uses to play the desktop's part ------------------------------------
+    @dbus.service.method("pindesk.test.Mock", in_signature="i", out_signature="")
+    def Blind(self, count):
+        """The portal has not noticed a new launcher entry yet, for this many registrations."""
+        self.blind = int(count)
+
+    @dbus.service.method("pindesk.test.Mock", in_signature="s", out_signature="")
+    def Active(self, app_id):
+        """KWin's answer to active_app()."""
+        done, self.on_active = self.on_active, None
+        if done:
+            done(str(app_id))
+
+    def active_app(self, done):
+        """Finds out which application has the focus."""
+        self.scripts += 1
+        self.on_active = done
+        name = "mock-portal-%d" % self.scripts
+        path = os.path.join(os.environ["HOME"], name + ".js")
+        with open(path, "w") as f:
+            f.write('const w = workspace.activeWindow;\n'
+                    'callDBus("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "pindesk.test.Mock", "Active",'
+                    ' w ? String(w.desktopFileName) : "");\n')
+        number = int(self.bus.call_blocking("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", (path, name)))
+        self.bus.call_blocking("org.kde.KWin", "/Scripting/Script%d" % number, "org.kde.kwin.Script", "run", "", ())
+
     @dbus.service.method("pindesk.test.Mock", in_signature="sb", out_signature="i")
     def Key(self, shortcut_id, pressed):
-        """A bound key went down or up: tell every session that has this shortcut."""
+        """A bound key went down or up: tell every session that has this shortcut. The desktop
+        hands over a token with which the program may take the focus."""
         told = 0
         for path, (_, app_id) in self.sessions.items():
             if shortcut_id in self.saved.get(app_id, {}):
                 signal = self.Activated if pressed else self.Deactivated
                 signal(dbus.ObjectPath(path), shortcut_id, dbus.UInt64(int(time.time() * 1000)),
-                       dbus.Dictionary({}, signature="sv"))
+                       dbus.Dictionary({"activation_token": "token-of-the-key"} if pressed else {}, signature="sv"))
                 told += 1
         return told
 
@@ -193,7 +233,7 @@ class Portal(dbus.service.Object):
     def State(self):
         return json.dumps({"appIds": sorted(set(self.app_ids.values())), "refused": self.refused,
                            "sessions": [app for _, app in self.sessions.values()], "binds": self.binds,
-                           "saved": self.saved})
+                           "saved": self.saved, "shots": self.shots, "unfocused": self.unfocused, "dialogs": self.dialogs})
 
     @dbus.service.method("pindesk.test.Mock", in_signature="", out_signature="")
     def Forget(self):
@@ -206,6 +246,9 @@ class Portal(dbus.service.Object):
         self.spoke.clear()
         del self.binds[:]
         del self.refused[:]
+        del self.shots[:]
+        self.blind = self.unfocused = self.dialogs = 0
+        self.permission = self.on_active = None
 
     @dbus.service.method("org.freedesktop.portal.Screenshot", in_signature="sa{sv}", out_signature="o",
                          sender_keyword="sender")
@@ -220,12 +263,18 @@ class Portal(dbus.service.Object):
         except OSError:
             mode = "workspace"
         LOG.write("Screenshot interactive=%s mode=%s\n" % (interactive, mode))
+        self.shots.append(interactive)
+
+        def refuse():
+            LOG.write("refused\n")
+            request.Response(dbus.UInt32(2), dbus.Dictionary({}, signature="sv"))
+            return False
 
         def answer():
             try:
                 if mode == "single":
                     shot = kwinshot.screen("Virtual-1")
-                elif mode == "odd":
+                elif mode == "odd" or interactive:
                     whole = kwinshot.workspace()
                     shot = crop(whole, 120, 90, 300, 200) if interactive else crop(whole, 0, 0, 1000, 700)
                 else:
@@ -254,7 +303,30 @@ class Portal(dbus.service.Object):
                 request.Response(dbus.UInt32(2), dbus.Dictionary({}, signature="sv"))
             return False
 
-        GLib.timeout_add(30, answer)
+        def decide(active):
+            app_id = self.app_ids.get(sender, "")
+            if app_id and active != app_id:
+                self.unfocused += 1
+                LOG.write("the focus is with %r\n" % active)
+                refuse()
+                return
+            self.dialogs += 1
+
+            def said():
+                self.permission = mode == "gnome"
+                return answer() if self.permission else refuse()
+            GLib.timeout_add(700, said)
+
+        def ask():
+            self.active_app(decide)
+            return False
+
+        if mode == "refuse":
+            GLib.timeout_add(30, refuse)
+        elif mode.startswith("gnome") and not interactive and not self.permission:
+            GLib.timeout_add(10, ask if self.permission is None else refuse)
+        else:
+            GLib.timeout_add(1000 if mode == "slow" or (mode.startswith("gnome") and interactive) else 30, answer)
         return dbus.ObjectPath(path)
 
     @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="ss", out_signature="v")

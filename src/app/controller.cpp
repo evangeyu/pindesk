@@ -1840,7 +1840,21 @@ QJsonObject Controller::doctorJson() const
     window.insert(QStringLiteral("keepsAbove"), m_windowBackend->keepsAbove());
     root.insert(QStringLiteral("pinWindows"), window);
 
-    root.insert(QStringLiteral("tray"), m_tray != nullptr);
+    bool hasTray = m_tray != nullptr;
+    if (!hasTray && !m_trayMenu) {
+#ifdef Q_OS_LINUX
+        if (info.waylandSession) {
+            QDBusConnection bus = QDBusConnection::sessionBus();
+            hasTray = bus.isConnected() && bus.interface()
+                && bus.interface()->isServiceRegistered(QStringLiteral("org.kde.StatusNotifierWatcher"))
+                && QSystemTrayIcon::isSystemTrayAvailable();
+        } else
+#endif
+        {
+            hasTray = QSystemTrayIcon::isSystemTrayAvailable();
+        }
+    }
+    root.insert(QStringLiteral("tray"), hasTray);
     root.insert(QStringLiteral("shortcuts"), shortcutStatusText());
     root.insert(QStringLiteral("shortcutState"), shortcutState());
     QJsonArray bindings;
@@ -1908,10 +1922,14 @@ QString Controller::doctorText() const
     else if (authorized == QLatin1String("yes"))
         lines.append(QStringLiteral("KWin 逐屏取图：已授权"));
     lines.append(QStringLiteral("贴图窗口：%1").arg(m_windowBackend->name()));
+    const bool kde = info.desktop.contains(QLatin1String("KDE"), Qt::CaseInsensitive);
+    const QString above = m_windowBackend->keepsAbove()
+        ? QStringLiteral("是")
+        : (kde ? QStringLiteral("否（需要导入 KWin 规则）")
+               : QStringLiteral("否（可在窗口菜单如 Alt+Space 里开启置顶）"));
     lines.append(QStringLiteral("  可以按坐标放置：%1；无需配置即置顶：%2")
-                     .arg(m_windowBackend->canPosition() ? QStringLiteral("是") : QStringLiteral("否"),
-                          m_windowBackend->keepsAbove() ? QStringLiteral("是") : QStringLiteral("否（需要导入 KWin 规则）")));
-    lines.append(QStringLiteral("托盘：%1").arg(m_tray ? QStringLiteral("有") : QStringLiteral("没有（用 manage 命令打开管理窗口）")));
+                     .arg(m_windowBackend->canPosition() ? QStringLiteral("是") : QStringLiteral("否"), above));
+    lines.append(QStringLiteral("托盘：%1").arg(d.value(QStringLiteral("tray")).toBool() ? QStringLiteral("有") : QStringLiteral("没有（用 manage 命令打开管理窗口）")));
     lines.append(QStringLiteral("快捷键：%1").arg(shortcutStatusText()));
     const QString entry = d.value(QStringLiteral("desktopEntry")).toString();
     if (!platform::desktopEntryPath().isEmpty())

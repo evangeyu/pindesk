@@ -111,8 +111,12 @@ bool installDesktopEntry(QString *message)
         return false;
     }
     refreshDesktopCaches();
-    if (message)
-        *message = QStringLiteral("已写入 %1\n指向 %2\nKDE 上从下一次截图起改用 KWin 逐屏原生取图。").arg(path, exe);
+    if (message) {
+        const bool kde = sessionInfo().desktop.contains(QLatin1String("KDE"), Qt::CaseInsensitive);
+        *message = kde
+            ? QStringLiteral("已写入 %1\n指向 %2\nKDE 上从下一次截图起改用 KWin 逐屏原生取图。").arg(path, exe)
+            : QStringLiteral("已写入 %1\n指向 %2\n桌面现在可按此条目识别本程序并登记全局快捷键。").arg(path, exe);
+    }
     return true;
 }
 

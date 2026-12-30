@@ -4,19 +4,31 @@
 
 #include "core/screen_layout.h"
 #include "platform/linux/portal_bus.h"
+#include "platform/platform.h"
+#include "platform/window_backend.h"
 #include "storage/image_files.h"
 
+#include <QCloseEvent>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusObjectPath>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPainter>
 #include <QRandomGenerator>
 #include <QScreen>
 #include <QUrl>
+#include <QWidget>
+#include <QWindow>
+
+#include <functional>
+#include <utility>
 
 #include <sys/stat.h>
 #include <time.h>
@@ -52,6 +64,153 @@ qint64 fileClockMs()
     ::clock_gettime(CLOCK_REALTIME_COARSE, &now);
     return qint64(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
 }
+
+// GNOME Shell shows a portal's permission dialog ("Allow PinDesk to Take Screenshots?") only for
+// the application that has the focus, and refuses at once otherwise. Other desktops have no such
+// rule: there a refusal is a refusal.
+bool permissionNeedsFocus()
+{
+    const platform::SessionInfo info = platform::sessionInfo();
+    return info.wayland && info.desktop.contains(QLatin1String("GNOME"), Qt::CaseInsensitive);
+}
+
+// Takes the focus briefly for that one-time prompt.
+class FocusHelper : public QWidget
+{
+public:
+    FocusHelper(std::function<void()> onFocused, std::function<void()> onCancelled)
+        : QWidget(nullptr), m_onFocused(std::move(onFocused)), m_onCancelled(std::move(onCancelled))
+    {
+        setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_DeleteOnClose, false);
+        setWindowTitle(QStringLiteral("PinDesk"));
+        setFixedSize(360, 108);
+        if (QScreen *screen = QGuiApplication::primaryScreen()) {
+            const QRect area = screen->availableGeometry();
+            move(area.center() - QPoint(width() / 2, height() / 2));
+        }
+        // If Mutter withholds focus (no activation token), reveal a clickable prompt.
+        connect(qGuiApp, &QGuiApplication::focusWindowChanged, this, [this](QWindow *) { checkFocus(); });
+        QTimer::singleShot(250, this, [this] {
+            if (!m_triggered && !m_cancelled && !m_prompt) {
+                m_prompt = true;
+                update();
+            }
+        });
+    }
+
+    // Nothing is reported from here on; the capture it was made for is over.
+    void disarm()
+    {
+        m_cancelled = true;
+        m_onFocused = {};
+        m_onCancelled = {};
+    }
+
+    void checkFocus()
+    {
+        if (m_triggered || m_cancelled)
+            return;
+        QWindow *win = windowHandle();
+        if (win && (win->isActive() || QGuiApplication::focusWindow() == win))
+            trigger();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.fillRect(rect(), Qt::transparent);
+        if (!m_prompt)
+            return;
+        p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(QPen(QColor(0x39, 0x83, 0xff), 1.5));
+        p.setBrush(QColor(0x15, 0x24, 0x41, 238));
+        p.drawRoundedRect(QRectF(rect()).adjusted(2, 2, -2, -2), 12, 12);
+        QFont f = font();
+        f.setPixelSize(15);
+        f.setBold(true);
+        p.setFont(f);
+        p.setPen(Qt::white);
+        p.drawText(QRectF(16, 20, width() - 32, 30), Qt::AlignCenter, QStringLiteral("首次截图需要系统授权"));
+        f.setPixelSize(13);
+        f.setBold(false);
+        p.setFont(f);
+        p.setPen(QColor(215, 226, 245));
+        p.drawText(QRectF(16, 54, width() - 32, 34), Qt::AlignCenter,
+                   QStringLiteral("请点一下本窗口以弹出授权框（Esc 取消）"));
+    }
+
+    void changeEvent(QEvent *event) override
+    {
+        QWidget::changeEvent(event);
+        if (event->type() == QEvent::ActivationChange)
+            checkFocus();
+    }
+
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::RightButton) {
+            cancel();
+            return;
+        }
+        if (event->button() == Qt::LeftButton) {
+            activateWindow();
+            trigger();
+        }
+    }
+
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        if (event->key() == Qt::Key_Escape)
+            cancel();
+        else
+            QWidget::keyPressEvent(event);
+    }
+
+    void closeEvent(QCloseEvent *event) override
+    {
+        event->accept();
+        cancel();
+    }
+
+private:
+    void trigger()
+    {
+        if (m_triggered || m_cancelled)
+            return;
+        m_triggered = true;
+        if (m_prompt) {
+            m_prompt = false;
+            repaint();
+            QGuiApplication::sync();
+            PlainWindowBackend::runDisplaySyncHook();
+        }
+        // Give GNOME Shell a moment to update Shell.WindowTracker.focus_app.
+        QTimer::singleShot(80, this, [this] {
+            if (!m_cancelled && m_onFocused)
+                std::exchange(m_onFocused, {})();
+        });
+    }
+
+    void cancel()
+    {
+        if (m_triggered || m_cancelled)
+            return;
+        m_cancelled = true;
+        if (m_onCancelled)
+            std::exchange(m_onCancelled, {})();
+    }
+
+    bool m_prompt = false;
+    bool m_triggered = false;
+    bool m_cancelled = false;
+    std::function<void()> m_onFocused;
+    std::function<void()> m_onCancelled;
+};
 }  // namespace
 
 PortalScreenCapture::PortalScreenCapture(QObject *parent) : CaptureBackend(parent)
@@ -61,10 +220,17 @@ PortalScreenCapture::PortalScreenCapture(QObject *parent) : CaptureBackend(paren
         if (!m_active)
             return;
         // Tell the portal we are no longer waiting, then give up locally.
-        portal::bus().asyncCall(
-            QDBusMessage::createMethodCall(kService, m_handlePath, kRequest, QStringLiteral("Close")));
+        if (!m_handlePath.isEmpty()) {
+            portal::bus().asyncCall(
+                QDBusMessage::createMethodCall(kService, m_handlePath, kRequest, QStringLiteral("Close")));
+        }
         fail(QStringLiteral("等待系统截图超时"));
     });
+}
+
+PortalScreenCapture::~PortalScreenCapture()
+{
+    delete m_focusHelper.data();
 }
 
 void PortalScreenCapture::subscribe(const QString &path)
@@ -87,6 +253,7 @@ void PortalScreenCapture::begin(quint64 requestId)
 {
     cancel();
     m_requestId = requestId;
+    m_retriedFocused = false;
     m_notes.clear();
     m_leftBehind.clear();
     request(false);
@@ -102,7 +269,10 @@ void PortalScreenCapture::request(bool interactive)
     }
     m_active = true;
     m_interactive = interactive;
+    if (interactive)
+        closeFocusHelper();  // the system's own window takes over; an invisible one on top is in its way
     m_startedMs = fileClockMs();
+    m_attemptClock.restart();
     const quint64 generation = ++m_generation;
 
     // Subscribe to the expected request path before calling, so the answer cannot be missed.
@@ -141,6 +311,43 @@ void PortalScreenCapture::request(bool interactive)
     m_timeout.start(interactive ? 5 * 60 * 1000 : 60 * 1000);
 }
 
+void PortalScreenCapture::requestWithFocus()
+{
+    m_retriedFocused = true;
+    unsubscribe();
+    closeFocusHelper();
+    const quint64 generation = ++m_generation;
+    auto *helper = new FocusHelper(
+        [this, generation] {
+            if (generation != m_generation || !m_active)
+                return;
+            request(false);
+        },
+        [this, generation] {
+            if (generation != m_generation || !m_active)
+                return;
+            CaptureResult result;
+            result.backend = name();
+            result.status = CaptureResult::Status::Cancelled;
+            result.error = QStringLiteral("已取消系统截图授权");
+            finish(result);
+        });
+    m_focusHelper = helper;
+    m_timeout.start(60 * 1000);
+    helper->show();
+    helper->raise();
+}
+
+void PortalScreenCapture::closeFocusHelper()
+{
+    if (QWidget *helper = m_focusHelper.data()) {
+        m_focusHelper = nullptr;
+        static_cast<FocusHelper *>(helper)->disarm();
+        helper->hide();
+        helper->deleteLater();
+    }
+}
+
 void PortalScreenCapture::cancel()
 {
     ++m_generation;
@@ -150,6 +357,7 @@ void PortalScreenCapture::cancel()
             QDBusMessage::createMethodCall(kService, m_handlePath, kRequest, QStringLiteral("Close")));
     }
     unsubscribe();
+    closeFocusHelper();
     m_active = false;
 }
 
@@ -161,6 +369,8 @@ void PortalScreenCapture::finish(CaptureResult result)
     m_active = false;
     ++m_generation;
     emit finished(m_requestId, result);
+    // Keep the focused helper alive until SelectionOverlay has been created and shown.
+    closeFocusHelper();
 }
 
 void PortalScreenCapture::fail(const QString &error)
@@ -187,6 +397,25 @@ void PortalScreenCapture::onResponse(uint response, const QVariantMap &results)
         return;
     }
     if (response != 0) {
+        if (!m_interactive && response == 2 && permissionNeedsFocus()) {
+            if (!m_retriedFocused) {
+                requestWithFocus();
+                return;
+            }
+            // Nobody answers a dialog this fast: the desktop remembers an earlier "no".
+            if (m_attemptClock.elapsed() < 300) {
+                m_notes.append(QStringLiteral("桌面未授权直接取图，改用系统自带的截图窗口"));
+                unsubscribe();
+                request(true);
+                return;
+            }
+            CaptureResult result;
+            result.backend = name();
+            result.status = CaptureResult::Status::Cancelled;
+            result.error = QStringLiteral("没有在系统授权窗口里允许截图（以后可在系统设置 → 应用 → PinDesk 里开启）");
+            finish(result);
+            return;
+        }
         fail(QStringLiteral("系统截图失败（代码 %1）").arg(response));
         return;
     }

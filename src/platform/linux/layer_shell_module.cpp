@@ -16,13 +16,22 @@ using LayerWindow = LayerShellQt::Window;
 // selection out of the open / close animations meant for ordinary application windows.
 const QString kScope = QStringLiteral("utility");
 
+void useWindowScreen(LayerWindow *layer)
+{
+#ifdef LAYERSHELLQTINTERFACE_DEPRECATED_VERSION_6_6
+    layer->setWantsToBeOnActiveScreen(false);
+#else
+    layer->setScreenConfiguration(LayerWindow::ScreenFromQWindow);  // the output is the QWindow's screen
+#endif
+}
+
 bool attach(QWindow *window, int x, int y, int flags)
 {
     const bool passive = flags & PINDESK_LAYER_PASSIVE;
     LayerWindow *layer = LayerWindow::get(window);
     if (!layer)
         return false;
-    layer->setScreenConfiguration(LayerWindow::ScreenFromQWindow);  // the output is the QWindow's screen
+    useWindowScreen(layer);
     layer->setLayer(flags & PINDESK_LAYER_PANEL ? LayerWindow::LayerOverlay : LayerWindow::LayerTop);
     layer->setScope(kScope);
     layer->setAnchors(LayerWindow::Anchors(LayerWindow::AnchorTop | LayerWindow::AnchorLeft));
@@ -49,7 +58,7 @@ bool attachOverlay(QWindow *window)
     LayerWindow *layer = LayerWindow::get(window);
     if (!layer)
         return false;
-    layer->setScreenConfiguration(LayerWindow::ScreenFromQWindow);
+    useWindowScreen(layer);
     layer->setLayer(LayerWindow::LayerOverlay);
     layer->setScope(kScope);
     // All four edges, ignoring panels: the overlay is exactly the output.

@@ -1877,7 +1877,140 @@ def scenario_real_alt_f4(t):
     t.equal(len(t.windows()), 0, "nothing of it is left on the screen")
 
 
+def scenario_portal_refused(t):
+    """The desktop cannot take the picture: one request, one answer, nothing on the screen."""
+    t.equal(t.cli("capture").returncode, 0, "capture accepted")
+    captions = set()
+    deadline = time.time() + 1.2
+    while time.time() < deadline:
+        captions.update(w["caption"] for w in t.windows())
+    t.equal(sorted(captions), [], "no window asks for a permission this desktop does not know")
+    t.equal(t.state()["stage"], "idle", "the capture is over")
+    t.equal(t.mock_state()["shots"], [False], "the desktop was asked once")
+
+
+def gnome_start(t):
+    """What GNOME needs to know the program: a launcher entry, there before the program starts."""
+    t.stop_app()
+    t.equal(t.cli("install-desktop").returncode, 0, "launcher entry installed")
+    t.start_app(dict(GNOME, WAYLAND_DEBUG="1"))
+    t.equal(t.shortcuts_settled()["shortcutState"], "active", "shortcuts registered")
+
+
+def used_token(t, token):
+    return 'activate("%s"' % token in open(os.path.join(t.home, "app.log"), errors="replace").read()
+
+
+def scenario_gnome_permission(t):
+    """GNOME asks for permission once, and only when the program has the focus."""
+    gnome_start(t)
+    text = t.cli("doctor").stdout
+    t.check("KWin 规则" not in text and "窗口菜单" in text, "the report gives advice that fits this desktop")
+    t.input.move(1180, 700)
+    time.sleep(0.1)
+    t.press("capture")
+    state = t.wait_stage("selecting")
+    time.sleep(0.6)
+    m = t.mock_state()
+    t.equal((m["unfocused"], m["dialogs"], m["shots"]), (1, 1, [False, False]),
+            "refused without the focus, then asked with it: the user saw one question")
+    t.check(used_token(t, "token-of-the-key"), "the focus was taken with the token that came with the key")
+    t.equal(sorted(o["screen"] for o in state["overlays"]), [S0, S1], "one selection overlay per screen")
+    t.equal([w["caption"] for w in t.windows() if not w["full"]], [], "the window that took the focus is gone")
+    t.screen_shows("and it is not in the picture", S0, 0, normal, veil=True, margin=5, skip=chrome_s0)
+    t.input.drag(200, 150, 500, 350)
+    pin = t.wait_pins(1)[0]
+    t.equal((pin["imageWidth"], pin["imageHeight"]), (450, 300), "the selected area is pinned")
+
+    env = dict(os.environ, XDG_ACTIVATION_TOKEN="token-of-the-launcher")
+    subprocess.run([t.app_path, "capture"], env=env, capture_output=True, timeout=30)
+    t.wait_stage("selecting")
+    time.sleep(0.4)
+    m = t.mock_state()
+    t.equal((m["unfocused"], m["dialogs"], len(m["shots"])), (1, 1, 3), "the permission holds: the next capture asks nothing")
+    t.check(used_token(t, "token-of-the-launcher"), "a command hands its own token to the running program")
+    t.cli("cancel")
+    t.wait_stage("idle")
+
+
+def scenario_gnome_denied(t):
+    """The user says no. This capture ends; later ones go through the system's own window."""
+    gnome_start(t)
+    t.equal(t.cli("capture").returncode, 0, "capture accepted")
+    t.wait_stage("idle")
+    m = t.mock_state()
+    t.equal((m["dialogs"], m["shots"]), (1, [False, False]), "asked once, and the no was accepted")
+    t.equal((t.pins(), t.windows()), ([], []), "nothing is left on the screen")
+
+    t.equal(t.cli("capture").returncode, 0, "the next capture is accepted")
+    t.wait(lambda: t.mock_state()["shots"][-1], "the system's own screenshot window")
+    t.equal([w["caption"] for w in t.windows()], [], "no window of ours is in the way of it")
+    pin = t.wait_pins(1)[0]
+    t.equal((pin["imageWidth"], pin["imageHeight"]), (300, 200), "what the user selected there is pinned")
+    t.equal(t.mock_state()["dialogs"], 1, "without a second question")
+
+
+def scenario_gnome_click(t):
+    """The desktop does not give the focus away by itself: the user is asked to click."""
+    def prevention(level):
+        subprocess.run(["kwriteconfig6", "--file", "kwinrc", "--group", "Windows", "--key", "FocusStealingPreventionLevel",
+                        *([str(level)] if level is not None else ["--delete", ""])], capture_output=True, timeout=20)
+        import dbus
+        dbus.SessionBus().call_blocking("org.kde.KWin", "/KWin", "org.kde.KWin", "reconfigure", "", ())
+        time.sleep(0.5)
+    gnome_start(t)
+    prevention(4)
+    try:
+        def prompt():
+            t.equal(t.cli("capture").returncode, 0, "capture accepted")
+            found = t.wait(t.windows, "the window that asks for a click")
+            time.sleep(0.6)
+            return found[0]
+        w = prompt()
+        t.equal((w["width"], w["height"], w["active"]), (360, 108, False), "a small window without the focus")
+        import kwinshot
+        shot = kwinshot.screen(w["screen"])
+        scale, left = (1.5, S1_X) if w["screen"] == S1 else (1.0, 0)
+        at = shot.rgb(int((w["x"] - left + 180) * scale), int((w["y"] + 100) * scale))
+        t.check(at[2] > at[0] + 20 and max(at) < 110, "it can be seen (%r)" % (at,))
+        t.equal((t.mock_state()["unfocused"], t.mock_state()["dialogs"]), (1, 0), "the desktop has not asked yet")
+        t.cli("cancel")
+        t.wait_stage("idle")
+        t.equal(t.windows(), [], "cancelling takes it away")
+
+        w = prompt()
+        t.input.click(w["x"] + 180, w["y"] + 54)
+        t.wait_stage("selecting")
+        time.sleep(0.5)
+        t.equal(t.mock_state()["dialogs"], 1, "after the click the desktop asks, and the capture goes on")
+        t.equal([x["caption"] for x in t.windows() if not x["full"]], [], "the small window is gone")
+        t.cli("cancel")
+        t.wait_stage("idle")
+    finally:
+        prevention(None)
+
+
+def scenario_entry_noticed_late(t):
+    """Right after `install` the portal may not have seen the new launcher entry."""
+    t.stop_app()
+    t.equal(t.cli("install-desktop").returncode, 0, "launcher entry installed")
+    t.mock().Forget()
+    t.mock().Blind(3)
+    t.start_app(PORTAL)
+    t.equal(t.shortcuts_settled()["shortcutState"], "active", "registered as soon as the portal knows the entry")
+    t.equal((len(t.mock_state()["refused"]), len(t.mock_state()["binds"])), (3, 1), "asked again, bound once")
+
+    t.stop_app()
+    t.mock().Blind(100)
+    t.start_app(PORTAL)
+    t.begin_capture()
+    t.check(True, "a capture gets its picture while the registration is still being tried")
+    t.cli("cancel")
+    t.equal(t.shortcuts_settled()["shortcutState"], "unavailable", "a portal that never knows it is given up on")
+
+
 PORTAL = {"PINDESK_CAPTURE_BACKEND": "portal"}
+GNOME = {"PINDESK_CAPTURE_BACKEND": "portal", "PINDESK_LAYER_SHELL": "0", "XDG_CURRENT_DESKTOP": "ubuntu:GNOME"}
 NORMAL_SET = [
     # name, function, program environment, mock portal mode, settings
     ("environment", scenario_environment, None, None, None),
@@ -1901,6 +2034,11 @@ NORMAL_SET = [
     ("portal-ambiguous", scenario_portal_ambiguous, PORTAL, "single", None),
     ("portal-unknown", scenario_portal_unknown, PORTAL, "odd", None),
     ("portal-files", scenario_portal_files, PORTAL, "workspace", None),
+    ("portal-refused", scenario_portal_refused, PORTAL, "refuse", None),
+    ("gnome-permission", scenario_gnome_permission, GNOME, "gnome", None),
+    ("gnome-denied", scenario_gnome_denied, GNOME, "gnome-deny", None),
+    ("gnome-click", scenario_gnome_click, GNOME, "gnome", None),
+    ("entry-noticed-late", scenario_entry_noticed_late, PORTAL, "slow", None),
     ("session-restore", scenario_session_restore, None, None, "[session]\nrestore=true\n"),
     ("files", scenario_files, None, None, None),
     ("shortcuts", scenario_shortcuts, None, None, None),

@@ -3,6 +3,7 @@
 #include "platform/linux/portal_shortcuts.h"
 
 #include "platform/linux/portal_bus.h"
+#include "platform/platform.h"
 
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -52,6 +53,7 @@ const QString kSessionToken = QStringLiteral("pindesk");
 // this belong to the same press.
 constexpr qint64 kRepeatGapMs = 1500;
 constexpr int kStartAttempts = 6;
+constexpr int kIdentityRetryMs = 300;
 
 QList<PortalShortcut> decode(const QVariant &value)
 {
@@ -131,6 +133,21 @@ void PortalShortcuts::begin()
                 fail(QStringLiteral("这个桌面没有 xdg-desktop-portal 服务"));
             }
             break;
+        case portal::Identity::Refused:
+            // Right after `install` wrote the launcher entry, xdg-desktop-portal's directory
+            // monitor may not have noticed the new file yet. Asking again on the same connection
+            // is enough, and a capture that is waiting for its answer there keeps it.
+            if (!platform::installedDesktopEntry().isEmpty() && m_attempt < kStartAttempts) {
+                ++m_attempt;
+                QTimer::singleShot(kIdentityRetryMs, this, [this, generation] {
+                    if (generation != m_generation)
+                        return;
+                    portal::registerAgain();
+                    begin();
+                });
+                break;
+            }
+            [[fallthrough]];
         default:
             fail(QStringLiteral("桌面不认识本程序（%1）。运行 pindesk install 安装启动器条目后即可")
                      .arg(detail.isEmpty() ? QStringLiteral("没有启动器条目") : detail));
@@ -322,7 +339,7 @@ void PortalShortcuts::closeSession()
     m_held.clear();
 }
 
-void PortalShortcuts::onActivated(const QDBusObjectPath &session, const QString &id, qulonglong, const QVariantMap &)
+void PortalShortcuts::onActivated(const QDBusObjectPath &session, const QString &id, qulonglong, const QVariantMap &options)
 {
     if (m_state != State::Active || session.path() != m_session)
         return;
@@ -334,6 +351,13 @@ void PortalShortcuts::onActivated(const QDBusObjectPath &session, const QString 
     m_held.insert(id, now);
     if (repeat)
         return;
+    QString token = options.value(QStringLiteral("activation_token")).toString();
+    if (token.isEmpty())
+        token = options.value(QStringLiteral("activation-token")).toString();
+    if (!token.isEmpty())
+        qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8());
+    else
+        qunsetenv("XDG_ACTIVATION_TOKEN");
     for (const ShortcutAction &action : std::as_const(m_actions)) {
         if (action.id == id) {
             emit activated(id);

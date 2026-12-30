@@ -37,8 +37,11 @@ PlainWindowBackend::PlainWindowBackend()
 
 QString PlainWindowBackend::name() const
 {
-    return m_wayland ? QStringLiteral("普通窗口（Wayland：位置由桌面安排，置顶需要 KWin 规则）")
-                     : QStringLiteral("普通置顶窗口");
+    if (!m_wayland)
+        return QStringLiteral("普通置顶窗口");
+    const bool kde = qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains(QLatin1String("KDE"), Qt::CaseInsensitive);
+    return kde ? QStringLiteral("普通窗口（Wayland：位置由桌面安排，置顶需要 KWin 规则）")
+               : QStringLiteral("普通窗口（Wayland：位置由桌面安排，置顶需在窗口菜单里开启）");
 }
 
 void PlainWindowBackend::preparePin(QWidget *pin, QScreen *screen, const QPoint &posInScreen)

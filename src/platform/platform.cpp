@@ -167,7 +167,7 @@ std::unique_ptr<WindowBackend> createWindowBackend(QStringList *notes)
             if (auto backend = LayerShellWindowBackend::tryCreate(&why))
                 return backend;
             if (notes)
-                notes->append(QStringLiteral("KDE 层窗口不可用（%1），贴图使用普通窗口").arg(why));
+                notes->append(QStringLiteral("层窗口不可用（%1），贴图使用普通窗口").arg(why));
         }
     }
 #else

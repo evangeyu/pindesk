@@ -32,7 +32,11 @@ public:
         winId();
         windowHandle()->setScreen(screen);
         auto *layer = LayerShellQt::Window::get(windowHandle());
+#ifdef LAYERSHELLQTINTERFACE_DEPRECATED_VERSION_6_6
+        layer->setWantsToBeOnActiveScreen(false);
+#else
         layer->setScreenConfiguration(LayerShellQt::Window::ScreenFromQWindow);
+#endif
         layer->setLayer(alt ? LayerShellQt::Window::LayerBottom : LayerShellQt::Window::LayerBackground);
         layer->setScope(alt ? QStringLiteral("pattern-alt") : QStringLiteral("pattern"));
         layer->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorBottom

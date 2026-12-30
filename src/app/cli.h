@@ -48,6 +48,8 @@ struct Command {
 
     // May become the main process when none is running.
     bool canStartMainProcess() const;
+    // Something the user does that may put a window on the screen, unlike a mere question.
+    bool opensWindows() const;
     // Works without a main process and without a display.
     bool isLocal() const;
 };

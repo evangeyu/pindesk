@@ -9,13 +9,16 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QProcess>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
 
+#include <chrono>
 #include <memory>
+#include <thread>
 
 namespace {
 
@@ -133,6 +136,30 @@ private slots:
         QCOMPARE(home.read("user.unknown"), QByteArray("safe"));
         QCOMPARE(home.cli({"save", "1", "out.png"}).code, 0);
         QCOMPARE(QImage(home.path("out.png")).size(), QSize(30, 30));
+        QVERIFY(home.stop(*program));
+    }
+
+    void aStartWaitsForTheOneThatIsLeaving()
+    {
+        Home home;
+        auto program = home.start();
+        QVERIFY(program);
+        const QStringList locks = QDir(home.path(QString())).entryList({QStringLiteral("pindesk-*.lock")}, QDir::Files | QDir::Hidden);
+        QCOMPARE(locks.size(), 1);
+        QVERIFY(home.stop(*program));
+
+        // No longer answering, but not gone yet: that is what the next one finds right after `quit`.
+        QLockFile leaving(home.path(locks.first()));
+        leaving.setStaleLockTime(0);
+        QVERIFY(leaving.tryLock(0));
+        std::thread gone([&leaving] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(700));
+            leaving.unlock();
+        });
+        program = home.start();
+        gone.join();
+        QVERIFY(program);
+        QCOMPARE(home.cli({"list"}).code, 0);
         QVERIFY(home.stop(*program));
     }
 

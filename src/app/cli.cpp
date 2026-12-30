@@ -18,6 +18,11 @@ bool Command::canStartMainProcess() const
     }
 }
 
+bool Command::opensWindows() const
+{
+    return canStartMainProcess() || kind == Kind::Toggle || kind == Kind::UndoClose;
+}
+
 bool Command::isLocal() const
 {
     return kind == Kind::Help || kind == Kind::Version || kind == Kind::Install || kind == Kind::Uninstall

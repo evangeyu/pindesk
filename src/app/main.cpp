@@ -256,10 +256,15 @@ int runInstall(const pd::Command &command, const QString &cwd)
         return 1;
     }
     if (!reload.delivered || reload.code != 0)
-        outLine(QStringLiteral("已启动常驻进程（托盘里有图标）"));
+        outLine(doctor.value(QStringLiteral("tray")).toBool()
+                    ? QStringLiteral("已启动常驻进程（托盘里有图标）")
+                    : QStringLiteral("已启动常驻进程（没有托盘图标，用 pindesk manage 打开管理窗口）"));
     outLine(QStringLiteral("快捷键：%1").arg(doctor.value(QStringLiteral("shortcuts")).toString()));
-    if (doctor.value(QStringLiteral("shortcutsJustBound")).toBool())
+    const bool kde = doctor.value(QStringLiteral("desktop")).toString().contains(QLatin1String("KDE"), Qt::CaseInsensitive);
+    if (kde && doctor.value(QStringLiteral("shortcutsJustBound")).toBool())
         outLine(QStringLiteral("这是第一次注册：KDE 会打开一次快捷键设置页，可以在那里直接改键"));
+    else if (doctor.value(QStringLiteral("shortcutState")).toString() == QLatin1String("starting"))
+        outLine(QStringLiteral("如果桌面弹出了全局快捷键确认窗口，在里面确认后即可生效"));
     outLine(QStringLiteral("卸载：pindesk uninstall"));
     return code;
 }
@@ -392,6 +397,9 @@ int main(int argc, char **argv)
     }
     setIdentity();
 
+    QLockFile lock(pd::ipc::lockFilePath());
+    lock.setStaleLockTime(0);
+
     // First try to hand the command to a running main process. No display is needed for that.
     {
         QCoreApplication core(argc, argv);
@@ -414,19 +422,46 @@ int main(int argc, char **argv)
             print(reply);
             return reply.code;
         }
+        // Two starts at the same moment (or `doctor` right after starting the daemon): wait for
+        // the lock holder to open IPC rather than answering from a separate short-lived instance.
+        // The holder may also be a program that is just leaving, or a command like this one.
+        if (!lock.tryLock(0) && lock.error() == QLockFile::LockFailedError) {
+            QElapsedTimer waited;
+            waited.start();
+            while (waited.elapsed() < 6000) {
+                const pd::ipc::Reply retry = pd::ipc::send(arguments, workingDirectory, 5000);
+                if (retry.delivered) {
+                    print(retry);
+                    return retry.code;
+                }
+                if (lock.tryLock(0))
+                    break;
+                QThread::msleep(100);
+            }
+            if (!lock.isLocked()) {
+                errLine(QStringLiteral("另一个 pindesk 正在启动，但没有应答"));
+                return 1;
+            }
+        }
         const bool standalone = command.kind == pd::Command::Kind::Doctor || command.kind == pd::Command::Kind::ClearSession;
         if (!command.canStartMainProcess() && !standalone) {
             errLine(QStringLiteral("pindesk 没有在运行"));
             return 3;
         }
+        if (!lock.isLocked() && !standalone) {
+            errLine(QStringLiteral("无法创建锁文件 %1，请检查它所在目录的权限").arg(QDir::toNativeSeparators(pd::ipc::lockFilePath())));
+            return 1;
+        }
     }
 
-    QApplication app(argc, argv);
-    QApplication::setQuitOnLastWindowClosed(false);
     QGuiApplication::setDesktopFileName(QStringLiteral("io.github.pindesk"));
     QApplication::setApplicationDisplayName(QStringLiteral("PinDesk"));
+    QApplication app(argc, argv);
+    QApplication::setQuitOnLastWindowClosed(false);
 
     if (command.kind == pd::Command::Kind::Doctor || command.kind == pd::Command::Kind::ClearSession) {
+        if (command.kind == pd::Command::Kind::Doctor)
+            lock.unlock();
         // Not running: answer from a short-lived instance without becoming the main process.
         pd::Controller controller;
         const pd::ipc::Reply reply = controller.execute(command, workingDirectory);
@@ -434,27 +469,9 @@ int main(int argc, char **argv)
         return reply.code;
     }
 
-    // Two cold starts at the same moment: one takes the lock, the other waits and becomes a client.
-    QLockFile lock(pd::ipc::lockFilePath());
-    lock.setStaleLockTime(0);
-    if (!lock.tryLock(0)) {
-        QElapsedTimer waited;
-        waited.start();
-        while (waited.elapsed() < 6000) {
-            const pd::ipc::Reply reply = pd::ipc::send(arguments, workingDirectory, 5000);
-            if (reply.delivered) {
-                print(reply);
-                return reply.code;
-            }
-            QThread::msleep(100);
-        }
-        errLine(QStringLiteral("另一个 pindesk 正在启动，但没有应答"));
-        return 1;
-    }
-
     pd::Controller controller;
     pd::ipc::Server server;
-    server.setHandler([&controller](const QStringList &args, const QString &cwd) {
+    server.setHandler([&controller](const QStringList &args, const QString &cwd, const QByteArray &activationToken) {
         const pd::Command remote = pd::parseCommand(args);
         if (remote.kind == pd::Command::Kind::Invalid) {
             pd::ipc::Reply reply;
@@ -462,6 +479,14 @@ int main(int argc, char **argv)
             reply.code = 2;
             reply.err = remote.error;
             return reply;
+        }
+        // Qt takes the token from here for the next window it shows. A mere question that arrives
+        // in between must not take it away from a capture that is still waiting for its picture.
+        if (remote.opensWindows()) {
+            if (activationToken.isEmpty())
+                qunsetenv("XDG_ACTIVATION_TOKEN");
+            else
+                qputenv("XDG_ACTIVATION_TOKEN", activationToken);
         }
         return controller.execute(remote, cwd);
     });

@@ -86,6 +86,10 @@ Reply send(const QStringList &arguments, const QString &workingDirectory, int ti
     request.insert(QStringLiteral("v"), kProtocolVersion);
     request.insert(QStringLiteral("argv"), QJsonArray::fromStringList(arguments));
     request.insert(QStringLiteral("cwd"), workingDirectory);
+    // On Wayland: the right to take the focus, given to whoever the user just started.
+    const QString token = qEnvironmentVariable("XDG_ACTIVATION_TOKEN");
+    if (!token.isEmpty())
+        request.insert(QStringLiteral("activationToken"), token);
     socket.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
     if (!socket.waitForBytesWritten(timeoutMs))
         return reply;
@@ -159,7 +163,8 @@ void Server::onConnection()
                 const QJsonArray argv = request.value(QStringLiteral("argv")).toArray();
                 for (const QJsonValue &value : argv)
                     arguments.append(value.toString());
-                reply = m_handler(arguments, request.value(QStringLiteral("cwd")).toString());
+                reply = m_handler(arguments, request.value(QStringLiteral("cwd")).toString(),
+                                  request.value(QStringLiteral("activationToken")).toString().toUtf8());
             }
             QJsonObject answer;
             answer.insert(QStringLiteral("v"), kProtocolVersion);

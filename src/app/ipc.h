@@ -33,7 +33,7 @@ class Server : public QObject
 {
     Q_OBJECT
 public:
-    using Handler = std::function<Reply(const QStringList &arguments, const QString &workingDirectory)>;
+    using Handler = std::function<Reply(const QStringList &arguments, const QString &workingDirectory, const QByteArray &activationToken)>;
 
     explicit Server(QObject *parent = nullptr);
     void setHandler(Handler handler) { m_handler = std::move(handler); }
