@@ -305,10 +305,11 @@ pin windows.
 
 ## What has not been verified
 
-- **Windows**: version 0.2.0 with the present Windows integration (Start menu, start at login, hotkey settings) was compiled and
-  tested on Windows (MSVC 2022 + Qt 6.8.3). Since it was merged into 0.3.0 it has not been compiled or run on Windows again. On
-  Linux its types were checked against stand-ins for the Windows interfaces, and the logic of the hotkey settings, the start at
-  login and the removal of the settings was run.
+- **Windows**: version 0.3.0 was compiled on Windows (MSVC 2022 + Qt 6.8.3, single monitor), passed the unit tests,
+  built a ZIP package, and was tested on the desktop (background process, tray, management window dodging and selection
+  overlay); the Start menu entry, start at login, removal of registry settings and hotkey settings were tested on 0.2.0.
+  Mixed-scale multiple monitors, plugging monitors in and out, start at login across a real logout/login and the NSIS
+  installer have not been tested on Windows.
 - **X11**: never run.
 - **Captures through the real portal**: this path was tested with a stand-in portal that returns the nested KWin's whole desktop.
   Whether the real KDE portal returns a picture of this shape has not been confirmed. Global shortcuts and the registration of the

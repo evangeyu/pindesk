@@ -203,6 +203,7 @@ Controller::Controller(QObject *parent) : QObject(parent), m_pins(new PinManager
 
 Controller::~Controller()
 {
+    delete m_panel;
     qDeleteAll(m_windows);
     m_windows.clear();
     delete m_trayMenu;
@@ -1203,6 +1204,8 @@ ManagePanel *Controller::showPanel()
         screen = preferredScreen();
     if (!m_panel || (m_panel->hasOwnFrame() && m_panel->panelScreen() != screen))
         createPanel(screen, m_panel ? m_panel->size() : QSize());
+    else if (!m_panel->hasOwnFrame() && screen && m_panel->panelScreen() != screen)
+        m_panel->placeOnScreen(screen);
     if (m_stage != Stage::Idle || (m_dialogs > 0 && !panelStaysForDialogs())) {
         m_panelAfterwards = true;  // not on top of the selection or of a dialog
         return m_panel;
@@ -1301,19 +1304,26 @@ void Controller::setupHotkeys()
     m_hotkeys = new WinHotkeys(this);
     connect(m_hotkeys, &WinHotkeys::triggered, this, &Controller::onShortcut);
     QHash<QString, QString> claimedBy;
+    QHash<WinHotkeySpec, QString> claimedByNative;
     for (const ShortcutAction &action : actions) {
         const QString keys = m_settings.value(QStringLiteral("hotkeys/") + action.id).toString().trimmed();
         if (keys.isEmpty())
             continue;
         const QKeySequence parsed(keys, QKeySequence::PortableText);
         const QString normalized = parsed.toString(QKeySequence::PortableText);
+        const WinHotkeySpec native = toWinHotkey(parsed);
         HotkeyResult result{action.description, keys, {}};
-        if (!normalized.isEmpty() && claimedBy.contains(normalized)) {
-            result.error = i18n("%1 is already bound to “%2” in this program").arg(keys, claimedBy.value(normalized));
+        const QString owner = (!normalized.isEmpty() && claimedBy.contains(normalized))
+            ? claimedBy.value(normalized)
+            : ((native.valid() && claimedByNative.contains(native)) ? claimedByNative.value(native) : QString());
+        if (!owner.isEmpty()) {
+            result.error = i18n("%1 is already bound to “%2” in this program").arg(keys, owner);
             notify(result.error, true);
         } else {
             if (!normalized.isEmpty())
                 claimedBy.insert(normalized, action.description);
+            if (native.valid())
+                claimedByNative.insert(native, action.description);
             if (!m_hotkeys->registerHotkey(action.id, parsed, &result.error))
                 notify(result.error, true);
         }
@@ -1365,6 +1375,7 @@ void Controller::configureHotkeysInteractive()
 
     QList<QKeySequenceEdit *> edits;
     QHash<QString, QString> seen;
+    QHash<WinHotkeySpec, QString> seenNative;
     QStringList dupNotes;
     for (const ShortcutAction &action : actions) {
         auto *row = new QHBoxLayout;
@@ -1374,12 +1385,18 @@ void Controller::configureHotkeysInteractive()
         if (!current.isEmpty()) {
             const QKeySequence parsed(current, QKeySequence::PortableText);
             const QString normalized = parsed.toString(QKeySequence::PortableText);
-            if (!normalized.isEmpty() && seen.contains(normalized)) {
+            const WinHotkeySpec native = toWinHotkey(parsed);
+            const QString owner = (!normalized.isEmpty() && seen.contains(normalized))
+                ? seen.value(normalized)
+                : ((native.valid() && seenNative.contains(native)) ? seenNative.value(native) : QString());
+            if (!owner.isEmpty()) {
                 dupNotes.append(i18n("%1 is used twice: “%2” keeps it, and the other field was cleared")
-                                    .arg(normalized, seen.value(normalized)));
+                                    .arg(normalized, owner));
             } else {
                 if (!normalized.isEmpty())
                     seen.insert(normalized, action.description);
+                if (native.valid())
+                    seenNative.insert(native, action.description);
                 edit->setKeySequence(parsed);
             }
         }
@@ -1396,9 +1413,14 @@ void Controller::configureHotkeysInteractive()
         connect(edits.at(i), &QKeySequenceEdit::keySequenceChanged, &dialog, [i, &actions, &edits, tell](const QKeySequence &seq) {
             if (seq.isEmpty())
                 return;
+            const WinHotkeySpec native = toWinHotkey(seq);
             QStringList cleared;
             for (int j = 0; j < edits.size(); ++j) {
-                if (j == i || edits.at(j)->keySequence() != seq)
+                if (j == i)
+                    continue;
+                const QKeySequence other = edits.at(j)->keySequence();
+                const bool same = other == seq || (native.valid() && toWinHotkey(other) == native);
+                if (!same)
                     continue;
                 const QSignalBlocker blocker(edits.at(j));
                 edits.at(j)->clear();
@@ -1425,7 +1447,7 @@ void Controller::configureHotkeysInteractive()
     connect(buttons, &QDialogButtonBox::accepted, &dialog, [&actions, &edits, &dialog, tell] {
         QStringList problems;
         for (int i = 0; i < edits.size(); ++i) {
-            const QString problem = edits.at(i)->keySequence().isEmpty() ? QString() : globalKeyProblem(edits.at(i)->keySequence());
+            const QString problem = edits.at(i)->keySequence().isEmpty() ? QString() : winKeyProblem(edits.at(i)->keySequence());
             if (!problem.isEmpty())
                 problems.append(i18n("%1: %2").arg(actions.at(i).description, problem));
         }
@@ -1902,8 +1924,13 @@ QString Controller::doctorText() const
     const platform::SessionInfo info = platform::sessionInfo();
     QStringList lines;
     lines.append(i18n("pindesk %1 (Qt %2)").arg(d.value(QStringLiteral("version")).toString(), d.value(QStringLiteral("qt")).toString()));
-    lines.append(i18n("Desktop: %1 / %2, Qt platform plugin %3")
-                     .arg(d.value(QStringLiteral("desktop")).toString(), d.value(QStringLiteral("sessionType")).toString(),
+    QStringList env;
+    if (const QString desktop = d.value(QStringLiteral("desktop")).toString(); !desktop.isEmpty())
+        env.append(desktop);
+    if (const QString session = d.value(QStringLiteral("sessionType")).toString(); !session.isEmpty())
+        env.append(session);
+    lines.append(i18n("Desktop: %1, Qt platform plugin %2")
+                     .arg(env.isEmpty() ? i18n("unknown") : env.join(QStringLiteral(" / ")),
                           d.value(QStringLiteral("platform")).toString()));
     lines.append(i18n("Monitors:"));
     const QJsonArray screens = d.value(QStringLiteral("screens")).toArray();

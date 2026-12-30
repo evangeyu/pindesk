@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // Reading and writing the image files a user names. A failed export must never damage what
 // was there before.
+#include "core/i18n.h"
 #include "storage/image_files.h"
 
 #include <QDir>
@@ -36,6 +37,8 @@ class TestImages : public QObject
 {
     Q_OBJECT
 private slots:
+    void initTestCase() { setLanguage(QStringLiteral("en")); }
+
     void writesTheFormatTheSuffixNames_data()
     {
         QTest::addColumn<QString>("name");

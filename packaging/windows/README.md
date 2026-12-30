@@ -2,9 +2,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Version 0.2.0 with the Windows integration described here was compiled on Windows (MSVC 2022 + Qt 6.8.3) and tested
-end to end on the desktop. **It has not been compiled or run on Windows again since it was merged into 0.3.0**, which
-changed the management window, dragging, uninstalling and clearing the session. Those need to be tested again.
+Version 0.3.0 has been compiled on Windows (MSVC 2022 + Qt 6.8.3), passed the unit tests, and been tested on a
+single-monitor desktop including ZIP packaging (mixed-scale multiple monitors and the NSIS installer have not been
+tested on real hardware yet).
 
 1. Install Qt 6 (MSVC 2022 64-bit), CMake, Ninja and, optionally, NSIS.
 2. In the "x64 Native Tools" command prompt:

@@ -60,6 +60,8 @@ SessionInfo sessionInfo()
         || !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY");
 #ifdef Q_OS_WIN
     info.windows = true;
+    if (info.desktop.isEmpty())
+        info.desktop = QStringLiteral("Windows");
 #endif
     return info;
 }

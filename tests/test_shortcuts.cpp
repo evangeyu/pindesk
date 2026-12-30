@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
+#include "core/i18n.h"
 #include "core/shortcut_spec.h"
 
 #include <QSet>
@@ -11,6 +12,8 @@ class TestShortcuts : public QObject
 {
     Q_OBJECT
 private slots:
+    void initTestCase() { setLanguage(QStringLiteral("en")); }
+
     void triggerNotation()
     {
         QCOMPARE(xdgTrigger(QStringLiteral("Ctrl+Alt+1")), QStringLiteral("CTRL+ALT+1"));
@@ -79,9 +82,43 @@ private slots:
     void defaultKeysAreUsable()
     {
         for (const ShortcutAction &action : defaultShortcutActions()) {
-            if (!action.defaultKeys.isEmpty())
-                QCOMPARE(globalKeyProblem(QKeySequence(action.defaultKeys, QKeySequence::PortableText)), QString());
+            if (!action.defaultKeys.isEmpty()) {
+                const QKeySequence seq(action.defaultKeys, QKeySequence::PortableText);
+                QCOMPARE(globalKeyProblem(seq), QString());
+                QCOMPARE(winKeyProblem(seq), QString());
+            }
         }
+    }
+
+    void winHotkeyHandlesShiftedAndKeypadKeys()
+    {
+        auto spec = [](const char *keys) { return toWinHotkey(QKeySequence(QString::fromLatin1(keys), QKeySequence::PortableText)); };
+        auto valid = [](const char *keys) { return winKeyProblem(QKeySequence(QString::fromLatin1(keys), QKeySequence::PortableText)).isEmpty(); };
+
+        const WinHotkeySpec ctrlShift1 = spec("Ctrl+Shift+1");
+        QVERIFY(ctrlShift1.valid());
+        QCOMPARE(ctrlShift1.vk, quint32('1'));
+        QCOMPARE(ctrlShift1.modifiers, quint32(0x4000 | 0x0002 | 0x0004));
+        QCOMPARE(spec("Ctrl+!"), ctrlShift1);
+        QCOMPARE(spec("Ctrl+Shift+!"), ctrlShift1);
+        QVERIFY(valid("Ctrl+!"));
+        QVERIFY(valid("Ctrl+Shift+1"));
+
+        QCOMPARE(spec("Ctrl++"), spec("Ctrl+Shift+="));
+        QCOMPARE(spec("Ctrl+_"), spec("Ctrl+Shift+-"));
+        QCOMPARE(spec("Ctrl+?"), spec("Ctrl+Shift+/"));
+        QVERIFY(valid("Ctrl++"));
+        QVERIFY(valid("Ctrl+_"));
+        QVERIFY(valid("Ctrl+?"));
+
+        const WinHotkeySpec num1 = spec("Ctrl+Num+1");
+        QVERIFY(num1.valid());
+        QCOMPARE(num1.vk, quint32(0x61));  // VK_NUMPAD1
+        QVERIFY(!(num1 == spec("Ctrl+1")));
+        QVERIFY(valid("Ctrl+Num+1"));
+
+        for (const char *bad : {"F25", "Ctrl+F25", "Ctrl+CapsLock", "Media Play", "!", "Shift+!"})
+            QVERIFY2(!valid(bad), bad);
     }
 
     void hotkeyReportTellsWhatIsReallyRegistered()

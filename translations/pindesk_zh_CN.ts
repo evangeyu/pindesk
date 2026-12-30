@@ -481,8 +481,12 @@ Session: %1</source>
         <translation>pindesk %1（Qt %2）</translation>
     </message>
     <message>
-        <source>Desktop: %1 / %2, Qt platform plugin %3</source>
-        <translation>桌面：%1 / %2，Qt 平台插件 %3</translation>
+        <source>Desktop: %1, Qt platform plugin %2</source>
+        <translation>桌面：%1，Qt 平台插件 %2</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>未知</translation>
     </message>
     <message>
         <source>Monitors:</source>
@@ -723,6 +727,10 @@ Session: %1</source>
     <message>
         <source>Open the management window</source>
         <translation>打开贴图管理窗口</translation>
+    </message>
+    <message>
+        <source>No valid key</source>
+        <translation>没有有效的按键</translation>
     </message>
     <message>
         <source>A global hotkey has to be a single key combination</source>

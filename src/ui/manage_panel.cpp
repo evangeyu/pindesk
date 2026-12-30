@@ -230,6 +230,18 @@ QRect ManagePanel::placeInScreen() const
     return on ? frameGeometry().translated(-on->geometry().topLeft()) : frameGeometry();
 }
 
+void ManagePanel::placeOnScreen(QScreen *screen)
+{
+    if (!screen || m_ownFrame || !m_backend->canPosition(this))
+        return;
+    m_screen = screen;
+    setScreen(screen);
+    const QSize area = screen->geometry().size();
+    resize(size().boundedTo(area));
+    m_pos = reachable(QPoint((area.width() - width()) / 2, (area.height() - height()) / 2), area);
+    m_backend->movePin(this, screen, m_pos);
+}
+
 void ManagePanel::moveInScreen(const QPoint &topLeft)
 {
     QScreen *on = panelScreen();

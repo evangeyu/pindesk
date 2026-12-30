@@ -19,67 +19,13 @@ namespace pd {
 
 namespace {
 
-bool toNative(const QKeySequence &sequence, UINT *modifiers, UINT *vk)
-{
-    if (sequence.count() != 1)
-        return false;
-    const QKeyCombination combo = sequence[0];
-    const Qt::KeyboardModifiers mods = combo.keyboardModifiers();
-    const int key = combo.key();
-    UINT m = MOD_NOREPEAT;  // one WM_HOTKEY per press, not one per auto-repeat
-    if (mods & Qt::ControlModifier)
-        m |= MOD_CONTROL;
-    if (mods & Qt::AltModifier)
-        m |= MOD_ALT;
-    if (mods & Qt::ShiftModifier)
-        m |= MOD_SHIFT;
-    if (mods & Qt::MetaModifier)
-        m |= MOD_WIN;
-    UINT code = 0;
-    if (key >= Qt::Key_A && key <= Qt::Key_Z) {
-        code = UINT('A' + (key - Qt::Key_A));
-    } else if (key >= Qt::Key_0 && key <= Qt::Key_9) {
-        code = UINT('0' + (key - Qt::Key_0));
-    } else if (key >= Qt::Key_F1 && key <= Qt::Key_F24) {
-        code = UINT(VK_F1 + (key - Qt::Key_F1));
-    } else {
-        switch (key) {
-        case Qt::Key_Print: code = VK_SNAPSHOT; break;
-        case Qt::Key_Space: code = VK_SPACE; break;
-        case Qt::Key_Escape: code = VK_ESCAPE; break;
-        case Qt::Key_Return:
-        case Qt::Key_Enter: code = VK_RETURN; break;
-        case Qt::Key_Tab: code = VK_TAB; break;
-        case Qt::Key_Backspace: code = VK_BACK; break;
-        case Qt::Key_Insert: code = VK_INSERT; break;
-        case Qt::Key_Delete: code = VK_DELETE; break;
-        case Qt::Key_Home: code = VK_HOME; break;
-        case Qt::Key_End: code = VK_END; break;
-        case Qt::Key_PageUp: code = VK_PRIOR; break;
-        case Qt::Key_PageDown: code = VK_NEXT; break;
-        case Qt::Key_Left: code = VK_LEFT; break;
-        case Qt::Key_Right: code = VK_RIGHT; break;
-        case Qt::Key_Up: code = VK_UP; break;
-        case Qt::Key_Down: code = VK_DOWN; break;
-        case Qt::Key_Pause: code = VK_PAUSE; break;
-        case Qt::Key_QuoteLeft: code = VK_OEM_3; break;
-        case Qt::Key_Minus: code = VK_OEM_MINUS; break;
-        case Qt::Key_Equal: code = VK_OEM_PLUS; break;
-        case Qt::Key_BracketLeft: code = VK_OEM_4; break;
-        case Qt::Key_BracketRight: code = VK_OEM_6; break;
-        case Qt::Key_Backslash: code = VK_OEM_5; break;
-        case Qt::Key_Semicolon: code = VK_OEM_1; break;
-        case Qt::Key_Apostrophe: code = VK_OEM_7; break;
-        case Qt::Key_Comma: code = VK_OEM_COMMA; break;
-        case Qt::Key_Period: code = VK_OEM_PERIOD; break;
-        case Qt::Key_Slash: code = VK_OEM_2; break;
-        default: return false;
-        }
-    }
-    *modifiers = m;
-    *vk = code;
-    return true;
-}
+static_assert(MOD_ALT == 0x0001 && MOD_CONTROL == 0x0002 && MOD_SHIFT == 0x0004 && MOD_WIN == 0x0008
+              && MOD_NOREPEAT == 0x4000);
+static_assert(VK_SNAPSHOT == 0x2C && VK_F1 == 0x70 && VK_F24 == 0x87 && VK_NUMPAD0 == 0x60 && VK_MULTIPLY == 0x6A
+              && VK_ADD == 0x6B && VK_SUBTRACT == 0x6D && VK_DECIMAL == 0x6E && VK_DIVIDE == 0x6F);
+static_assert(VK_OEM_1 == 0xBA && VK_OEM_PLUS == 0xBB && VK_OEM_COMMA == 0xBC && VK_OEM_MINUS == 0xBD
+              && VK_OEM_PERIOD == 0xBE && VK_OEM_2 == 0xBF && VK_OEM_3 == 0xC0 && VK_OEM_4 == 0xDB
+              && VK_OEM_5 == 0xDC && VK_OEM_6 == 0xDD && VK_OEM_7 == 0xDE);
 
 }  // namespace
 
@@ -97,20 +43,15 @@ WinHotkeys::~WinHotkeys()
 
 bool WinHotkeys::registerHotkey(const QString &action, const QKeySequence &sequence, QString *error)
 {
-    if (const QString problem = globalKeyProblem(sequence); !problem.isEmpty()) {
+    if (const QString problem = winKeyProblem(sequence); !problem.isEmpty()) {
         if (error)
             *error = problem;
         return false;
     }
-    UINT modifiers = 0, vk = 0;
-    if (!toNative(sequence, &modifiers, &vk)) {
-        if (error)
-            *error = i18n("Unsupported key combination: %1").arg(sequence.toString());
-        return false;
-    }
+    const WinHotkeySpec native = toWinHotkey(sequence);
     const int id = m_nextId++;
     // No window: WM_HOTKEY is posted to this thread's message queue.
-    if (!RegisterHotKey(nullptr, id, modifiers, vk)) {
+    if (!RegisterHotKey(nullptr, id, native.modifiers, native.vk)) {
         if (error)
             *error = i18n("%1 is taken by another program; choose another key").arg(sequence.toString());
         return false;

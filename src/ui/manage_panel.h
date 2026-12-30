@@ -36,6 +36,7 @@ public:
     QScreen *panelScreen() const { return m_ownFrame ? m_screen.data() : screen(); }
     QRect placeInScreen() const;  // meaningless where windows do not learn their position
     void moveInScreen(const QPoint &topLeft);
+    void placeOnScreen(QScreen *screen);
 
     void setStatusText(const QString &text);
     void requestPasteWhenActive();  // read the clipboard once this window has focus
