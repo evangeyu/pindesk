@@ -238,7 +238,7 @@ python3 tests/desktop/run_nested.py --restricted
 python3 tests/desktop/run_nested.py --real-portal
 ```
 
-第一条是全部常规场景，取图门户和快捷键门户用一个模拟的服务代替，由测试扮演"桌面"（报告按键按下、改键）。
+第一条是全部常规场景，取图门户和快捷键门户用一个模拟的服务代替，由测试扮演"桌面"（报告按键按下、改键、重启门户）。
 其中 `gnome-` 开头的几个场景让它照 GNOME Shell 的规则办事：没有焦点就拒绝询问授权，并记住用户允许还是不允许。
 第二条保留 KWin 的权限检查，验证"未授权时退回 Portal、`install-desktop` 之后获得授权"。
 第三条不用模拟服务：在嵌套会话里启动系统自己的 xdg-desktop-portal、KDE 的门户后端和快捷键服务，

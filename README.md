@@ -290,9 +290,9 @@ python3 tests/desktop/run_nested.py --real-portal
 ```
 
 The first command runs all normal scenarios. A stand-in service replaces the screenshot and shortcut portals, and the test plays
-the part of the desktop (it reports pressed keys and changes bindings). In the scenarios whose names begin with `gnome-`, the
-stand-in follows the rules of GNOME Shell: it refuses to ask for permission without the focus and remembers whether the user
-allowed it.
+the part of the desktop (it reports pressed keys, changes bindings and restarts the portal). In the scenarios whose names begin
+with `gnome-`, the stand-in follows the rules of GNOME Shell: it refuses to ask for permission without the focus and remembers
+whether the user allowed it.
 The second one keeps KWin's permission checks on and verifies that the program falls back to the portal without permission and
 gets it after `install-desktop`.
 The third one uses no stand-in. It starts the system's own xdg-desktop-portal, KDE's portal backend and KDE's shortcut service in

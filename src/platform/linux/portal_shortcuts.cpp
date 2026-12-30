@@ -169,12 +169,16 @@ void PortalShortcuts::watchService()
     m_connection = connection.name();
     m_watcher = new QDBusServiceWatcher(portal::service(), connection, QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
-            [this](const QString &, const QString &oldOwner, const QString &newOwner) {
-                // A restarted portal has forgotten both who we are and the session.
-                if (oldOwner.isEmpty() || newOwner.isEmpty() || m_state == State::Off)
+            [this](const QString &, const QString &, const QString &newOwner) {
+                // A portal that is new on the bus has forgotten both who we are and the session:
+                // one that took the name over from the old one, or a restarted one. A restart
+                // comes as two changes, the name given up and the name taken; the second counts.
+                if (newOwner.isEmpty() || m_state == State::Off)
                     return;
                 m_session.clear();
-                portal::registerAgain();
+                // On a fresh connection: the portal takes one registration for each connection, and
+                // one of ours may still be on its way on the old one (it may be what started the portal).
+                portal::reset();
                 start(m_actions);
             });
 }

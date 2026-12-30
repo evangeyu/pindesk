@@ -4,7 +4,9 @@
 """Stand-in for xdg-desktop-portal, for the nested test session only.
 
 It has to own the bus name before anything starts the real portal, so run_nested.py starts it
-first and selects the behaviour per scenario through the file $HOME/mock-portal-mode.
+first and selects the behaviour per scenario through the file $HOME/mock-portal-mode. With
+--queue it waits in line for the name instead of giving up when another process has it, and
+gets it in one step when that one ends.
 
 Screenshot: it answers like the system would, with images taken from the nested KWin:
   workspace  one image of the whole desktop (what KDE returns for a full-screen request)
@@ -336,7 +338,7 @@ class Portal(dbus.service.Object):
 
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
 session = dbus.SessionBus()
-name = dbus.service.BusName("org.freedesktop.portal.Desktop", session, do_not_queue=True)
+name = dbus.service.BusName("org.freedesktop.portal.Desktop", session, do_not_queue="--queue" not in sys.argv)
 portal = Portal(session)
 print("mock portal ready", flush=True)
 GLib.MainLoop().run()

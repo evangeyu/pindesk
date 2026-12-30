@@ -24,7 +24,8 @@ QString objectPath();  // /org/freedesktop/portal/desktop
 // registration below be the first thing said on it.
 QDBusConnection bus();
 
-// Starts over with a fresh connection, e.g. after the launcher entry was installed.
+// Starts over with a fresh connection, e.g. after the launcher entry was installed or when the
+// portal is new on the bus.
 void reset();
 // Says who we are again on the same connection unless another portal call has already used it;
 // in that case it switches to a fresh connection while keeping the old one open for waiters.

@@ -30,6 +30,7 @@ import traceback
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 SOCKET = "pindesk-test"
+PORTAL_NAME = "org.freedesktop.portal.Desktop"
 S0, S1 = "Virtual-0", "Virtual-1"
 S1_X = 1280  # logical x of the second screen
 
@@ -173,6 +174,7 @@ class Bed:
         self.app_path = os.path.join(build, "pindesk")
         self.home = os.environ["HOME"]
         self.procs = []
+        self.portal = None  # the stand-in portal's process
         self.app = None
         self.passed = 0
         self.failed = []
@@ -258,8 +260,30 @@ class Bed:
     # --- the stand-in portal: the test plays the desktop's part -------------------------
     def mock(self):
         import dbus
-        return dbus.Interface(dbus.SessionBus().get_object("org.freedesktop.portal.Desktop",
-                                                           "/org/freedesktop/portal/desktop"), "pindesk.test.Mock")
+        return dbus.Interface(dbus.SessionBus().get_object(PORTAL_NAME, "/org/freedesktop/portal/desktop"), "pindesk.test.Mock")
+
+    def restart_portal(self, takeover=False):
+        """A new process becomes the stand-in portal. Like a restarted portal it knows nothing of what
+        was before. The bus name is free for a moment in between, as when the service is restarted.
+        takeover: the new process waits in line for the name and gets it from the old one in one step."""
+        import dbus
+        bus = dbus.SessionBus()
+        driver = dbus.Interface(bus.get_object("org.freedesktop.DBus", "/org/freedesktop/DBus"), "org.freedesktop.DBus")
+        argv = [sys.executable, os.path.join(HERE, "mock_portal.py")]
+        old, before, place = self.portal, str(bus.get_name_owner(PORTAL_NAME)), self.procs.index(self.portal)
+        if takeover:
+            self.portal = self.spawn("portal", argv + ["--queue"])
+            self.wait(lambda: len(driver.ListQueuedOwners(PORTAL_NAME)) == 2, "the new stand-in portal to wait for the name", 10)
+            self.stop(old)
+        else:
+            self.stop(old)
+            # Nothing may call the portal until the new one is there: the session bus would start the real one.
+            self.wait(lambda: not bus.name_has_owner(PORTAL_NAME), "the portal's name to be given up", 5)
+            self.portal = self.spawn("portal", argv)
+        self.wait(lambda: bus.name_has_owner(PORTAL_NAME) and str(bus.get_name_owner(PORTAL_NAME)) != before,
+                  "the new stand-in portal to have the name", 10)
+        self.procs.remove(self.portal)
+        self.procs.insert(place, self.portal)  # it outlives the scenario, like the one before it
 
     def mock_state(self):
         return json.loads(str(self.mock().State()))
@@ -2000,8 +2024,10 @@ def scenario_entry_noticed_late(t):
     t.equal(t.shortcuts_settled()["shortcutState"], "active", "registered as soon as the portal knows the entry")
     t.equal((len(t.mock_state()["refused"]), len(t.mock_state()["binds"])), (3, 1), "asked again, bound once")
 
+    # Five times, a second and a half: the capture then comes while the program is still asking, on a
+    # busy machine too. Later than that this passes without having tested the change of connection.
     t.stop_app()
-    t.mock().Blind(3)
+    t.mock().Blind(5)
     t.start_app(PORTAL)
     t.begin_capture()
     t.check(True, "a capture gets its picture while the registration is still being tried")
@@ -2015,6 +2041,32 @@ def scenario_entry_noticed_late(t):
     t.check(True, "a capture gets its picture while the registration is still being tried")
     t.cli("cancel")
     t.equal(t.shortcuts_settled()["shortcutState"], "unavailable", "a portal that never knows it is given up on")
+
+
+def scenario_portal_restarted(t):
+    """A portal that is new on the bus knows neither the program nor its shortcuts."""
+    def key_works(when):
+        t.input.move(1180, 700)
+        t.equal(t.press("capture"), 1, "%s: the desktop delivers the capture key to one session" % when)
+        t.wait_stage("selecting")
+        t.cli("cancel")
+        t.wait_stage("idle")
+
+    t.stop_app()
+    t.equal(t.cli("install-desktop").returncode, 0, "launcher entry installed")
+    t.mock().Forget()
+    t.start_app(PORTAL)
+    t.equal(t.shortcuts_settled()["shortcutState"], "active", "registered")
+    key_works("before")
+    # The service is restarted (the name is given up, then taken), or another process takes the name over.
+    for takeover, how in ((False, "restarted"), (True, "replaced in one step")):
+        t.restart_portal(takeover)
+        t.wait(lambda: t.mock_state()["sessions"] == ["io.github.pindesk"], "the program to register with the %s portal" % how)
+        d = t.shortcuts_settled()
+        t.equal(d["shortcutState"], "active", "%s: the program says again who it is and opens a new session" % how)
+        t.equal({b["id"]: b["trigger"] for b in d["shortcutBindings"]}, DEFAULT_KEYS, "%s: with its keys" % how)
+        t.equal(len(t.mock_state()["binds"]), 1, "%s: the new portal was asked to bind once" % how)
+        key_works(how)
 
 
 PORTAL = {"PINDESK_CAPTURE_BACKEND": "portal"}
@@ -2047,6 +2099,7 @@ NORMAL_SET = [
     ("gnome-denied", scenario_gnome_denied, GNOME, "gnome-deny", None),
     ("gnome-click", scenario_gnome_click, GNOME, "gnome", None),
     ("entry-noticed-late", scenario_entry_noticed_late, PORTAL, "slow", None),
+    ("portal-restarted", scenario_portal_restarted, PORTAL, "workspace", None),
     ("session-restore", scenario_session_restore, None, None, "[session]\nrestore=true\n"),
     ("files", scenario_files, None, None, None),
     ("shortcuts", scenario_shortcuts, None, None, None),
@@ -2099,7 +2152,7 @@ def inner(args):
             bed.start_compositor()
             # The session bus starts the real portal on demand, with this environment.
         else:
-            bed.spawn("portal", [sys.executable, os.path.join(HERE, "mock_portal.py")])
+            bed.portal = bed.spawn("portal", [sys.executable, os.path.join(HERE, "mock_portal.py")])
             time.sleep(0.8)
             bed.start_compositor()
         fixed = len(bed.procs)  # these outlive the scenarios
