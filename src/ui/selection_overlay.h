@@ -51,7 +51,6 @@ protected:
     void closeEvent(QCloseEvent *event) override;
 
 private:
-    enum Edge { None = 0, Left = 1, Right = 2, Top = 4, Bottom = 8, Inside = 16 };
     struct Chip {
         QRectF rect;
         QString text;
@@ -60,7 +59,6 @@ private:
 
     QPoint toPixel(const QPointF &pos) const;
     QRectF selectionView() const;
-    int hitTest(const QPointF &pos) const;
     QList<Chip> toolbar() const;
     QRectF loupeRect() const;
     QRectF labelRect(const QRectF &sel) const;
@@ -68,8 +66,6 @@ private:
     void refresh();
     void setState(State state);
     void updateCursor(const QPointF &pos);
-    void nudge(int dx, int dy, bool resize);
-    void clampSelection();
     void drawLoupe(QPainter &p);
 
     ScreenFrame m_frame;
@@ -81,7 +77,7 @@ private:
     QPointF m_anchor;        // press position
     QPointF m_cursor;
     bool m_hasCursor = false;
-    int m_edges = None;
+    int m_edges = 0;         // frame::Edge
     QRect m_lastDecor;
 };
 

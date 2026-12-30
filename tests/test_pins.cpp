@@ -53,6 +53,57 @@ private slots:
         QVERIFY(!pins.modify(QUuid::createUuid(), [](PinState &) {}));
     }
 
+    void thePictureIsWhatIsLeftAndTurned()
+    {
+        PinManager pins;
+        PinState s = pin(80, 60);
+        s.baseSize = QSizeF(40, 30);
+        s.zoom = 2.0;
+        s.image.setPixelColor(10, 20, Qt::blue);
+        const QUuid a = pins.add(s);
+        QCOMPARE(pins.find(a)->picture().cacheKey(), pins.find(a)->image.cacheKey());
+        QVERIFY(!pins.find(a)->isRearranged());
+
+        QSignalSpy changed(&pins, &PinManager::changed);
+        QSignalSpy picture(&pins, &PinManager::pictureChanged);
+        pins.modify(a, [](PinState &st) {
+            st.crop = QRect(10, 20, 40, 10);
+            st.orientation = {90, false};
+        });
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(picture.size(), 1);
+        const PinState *now = pins.find(a);
+        QCOMPARE(now->image.size(), QSize(80, 60));
+        QCOMPARE(now->pictureSize(), QSize(10, 40));
+        QCOMPARE(now->picture().size(), QSize(10, 40));
+        QCOMPARE(now->picture().pixelColor(9, 0), QColor(Qt::blue));  // the first pixel is on the right now
+        QCOMPARE(now->fullSize(), QSizeF(10, 40));                    // 20 x 5 units, turned, at zoom 2
+        QCOMPARE(now->sizeAt(1.0), QSizeF(5, 20));
+
+        // Made once, not for every view of it.
+        const qint64 key = now->picture().cacheKey();
+        pins.modify(a, [](PinState &st) { st.zoom = 1.0; });
+        QCOMPARE(pins.find(a)->picture().cacheKey(), key);
+        QCOMPARE(picture.size(), 1);
+        pins.modify(a, [](PinState &st) { st.crop = {}; st.orientation = {}; });
+        QCOMPARE(picture.size(), 2);
+        QCOMPARE(pins.find(a)->picture().cacheKey(), pins.find(a)->image.cacheKey());
+    }
+
+    void closedPinsKeepTheirCropAndNoSecondCopy()
+    {
+        PinManager pins;
+        const QUuid a = pins.add(pin(80, 60));
+        pins.modify(a, [](PinState &st) { st.crop = QRect(0, 0, 70, 60); st.orientation = {180, true}; });
+        QCOMPARE(pins.find(a)->picture().size(), QSize(70, 60));
+        pins.close(a);
+        QCOMPARE(pins.closedBytes(), qint64(80 * 60 * 4));
+        QVERIFY(pins.restoreLastClosed());
+        QCOMPARE(pins.find(a)->crop, QRect(0, 0, 70, 60));
+        QVERIFY(pins.find(a)->orientation == (Orientation{180, true}));
+        QCOMPARE(pins.find(a)->image.size(), QSize(80, 60));
+    }
+
     void hideAllRemembersWhatItHid()
     {
         PinManager pins;

@@ -4,6 +4,7 @@
 
 截一块屏幕，原位贴在桌面上，一直置顶，直到你关掉它。
 C++20 + Qt 6 Widgets + CMake，Linux（KDE Plasma Wayland 为主）和 Windows 共用一套代码。
+macOS 14 及以上的部分已经写好，但从来没有在 Mac 上编译或运行过。
 可以和 SETUNA2 同时存在，互不读写配置和缓存。
 
 本项目由 Claude 制作，按 [MIT](LICENSE) 许可发布。设计时参考了六个开源截图项目，见[参考项目](#参考项目)。
@@ -24,6 +25,8 @@ Wayland 上的截图工具容易出现两个多显示器问题，这里的做法
 2. **Portal 整图按屏切分**（其他 Wayland 桌面，或 KWin 尚未授权时）：系统返回一张整桌面图，按各显示器的位置切开。
    混合缩放时低缩放的那块屏是合成器放大过的画面，贴图尺寸正确但不是逐像素原图。
 3. **Qt 逐屏取图**（Windows、X11）：`QScreen::grabWindow` 每屏一张。
+
+macOS 只用 ScreenCaptureKit，每块屏各取一张原始像素的图。
 
 ## 构建
 
@@ -62,6 +65,8 @@ cpack -G DEB
 
 Windows：装好 Qt 6（MSVC 版）后 `cmake --preset windows-release`、`cmake --build --preset windows-release`，`cpack -G NSIS` 出安装包。
 详细步骤见 [packaging/windows/README.zh-CN.md](packaging/windows/README.zh-CN.md)；验证到什么程度见文末"没有验证的部分"。
+
+macOS：预设是 `macos-release`，`cpack` 出磁盘映像，见 [packaging/macos/README.zh-CN.md](packaging/macos/README.zh-CN.md)。
 
 ## 安装和快捷键（KDE Plasma Wayland）
 
@@ -126,6 +131,12 @@ build/linux-release/pindesk uninstall
 Windows 上同样用 `install` / `uninstall`：启动器条目是开始菜单里的快捷方式，自动启动写在当前用户的注册表里。
 全局热键默认一个都不注册，在托盘"选项 → 全局热键…"里设置，保存后立即生效。
 
+### macOS
+
+`install` 让程序在登录时自动启动，并立即启动它。⌘⌥1、⌘⌥2、⌘⌥V 一开始就注册好，在菜单栏图标的菜单“选项 → 全局热键…”里修改。
+第一次截图时 macOS 会询问是否允许录制屏幕。细节和第一次在 Mac 上要检查的地方见
+[packaging/macos/README.zh-CN.md](packaging/macos/README.zh-CN.md)。
+
 ### 界面语言
 
 系统的首选语言是中文时界面是中文，否则是英文。想自己指定，在 `~/.config/pindesk/pindesk.conf` 里写下面的内容，
@@ -136,7 +147,7 @@ Windows 上同样用 `install` / `uninstall`：启动器条目是开始菜单里
 language=zh_CN
 ```
 
-另一个可用的值是 `en`。Windows 上是注册表 `HKCU\Software\pindesk\pindesk\ui` 下的 `language`。KDE 的快捷键设置里
+另一个可用的值是 `en`。macOS 上这个文件是 `~/.config/pindesk/pindesk.ini`，Windows 上是注册表 `HKCU\Software\pindesk\pindesk\ui` 下的 `language`。KDE 的快捷键设置里
 一直显示第一次注册时的名称；先 `uninstall` 再 `install` 会换成新的，按键也会回到默认值。源码里的文字都是英文，
 中文全部在 `translations/pindesk_zh_CN.ts` 里。
 
@@ -161,7 +172,12 @@ language=zh_CN
 
 - 左键拖动移动，可以一次拖过屏幕交界到另一块屏，两块屏分辨率和缩放不同也一样；滚轮缩放，鼠标下的那一点不动；Ctrl+0 还原；Shift+滚轮调透明度。
 - 双击收起成一小块（显示双击处附近的内容），再双击展开到原来的位置。
-- Ctrl+C 复制原图，Ctrl+S 另存，Esc 关闭；右键有完整菜单。另存时先写临时文件，成功了才替换，失败不会损坏原有文件。
+- T 裁剪，R 顺时针旋转 90°，Alt+H 水平翻转，Alt+V 垂直翻转；右键菜单里的"恢复原图"撤销以上全部。
+  贴在屏幕角上的长条图旋转后会自动挪一点，保证整张都看得见。
+- 裁剪时，要裁掉的部分变暗。拖边或角调整方框，拖框内移动它，在框外拖（方框还是整张图时在哪里拖都行）重新画一个；
+  方向键每次移动 1 个源像素（Ctrl 每次 10 个，Shift 改大小）。Enter 或双击确认，Esc 或右键放弃，贴图不变。
+  确认后留下的画面在屏幕上原地不动（GNOME 上位置由桌面决定）。
+- Ctrl+C 复制，Ctrl+S 另存：内容是裁剪、旋转后看到的画面，尺寸始终是原始像素，与缩放无关。Esc 关闭；右键有完整菜单。另存时先写临时文件，成功了才替换，失败不会损坏原有文件。
   打开"另存为"等对话框期间贴图暂时让开，关掉对话框就回来。
 - 用 Alt+F4 或窗口列表关掉的贴图同样算"关闭"，可以撤销。
 - 显示器被拔掉、关掉或改了分辨率、缩放时，贴图会挪到看得见的地方；显示器恢复原样后自动回到原位。期间你自己拖动过的，就留在你放的地方。
@@ -191,6 +207,10 @@ language=zh_CN
 
 退出码：0 成功，1 失败，2 用法错误，3 常驻进程没有运行，4 正在截图。
 
+**裁掉的部分并没有删除。** 为了能恢复原图，程序一直保留整张图：贴图还在时（包括已关闭但还能找回的）在内存里，
+打开了"恢复未关闭的贴图"时还在会话文件里。复制和另存出去的图不含裁掉的部分。
+要彻底去掉它，把裁剪后的图复制或另存出去，重新贴一张，再关掉原来那张。
+
 ## 恢复未关闭的贴图
 
 "下次启动时恢复未关闭的贴图"默认关闭，在托盘"选项"里打开；数据在 `~/.local/share/pindesk/pindesk/session/v1/`。
@@ -210,7 +230,7 @@ language=zh_CN
 
 - **图层表面**（KDE Plasma Wayland，装了 LayerShellQt 时）：每张贴图是一个 layer-shell 表面，置顶、位置由程序决定，不需要任何 KWin 规则。
   拖动时，按下鼠标的那个窗口留在原地继续接收鼠标（所以坐标始终准确），由一个不接收输入的影子窗口跟着鼠标走，松手时贴图落到终点。
-- **普通窗口**（Windows、X11、其他 Wayland 桌面，或 `PINDESK_LAYER_SHELL=0`）：Windows 和 X11 上程序自己置顶和定位；
+- **普通窗口**（Windows、macOS、X11、其他 Wayland 桌面，或 `PINDESK_LAYER_SHELL=0`）：Windows、macOS 和 X11 上程序自己置顶和定位；
   Wayland 上普通窗口不能自己定位也不能自己置顶，位置由桌面决定，GNOME 上在窗口菜单（Alt+Space）里置顶，KDE 上需要导入 `packaging/linux/PinDesk.kwinrule`
   （系统设置 → 窗口管理 → 窗口规则 → 导入）。里面有两条规则，贴图和管理窗口各一条；以前导入过的要重新导入一次，
   否则贴图可能挡住管理窗口。这种方式下管理窗口是带系统标题栏的普通窗口，点到贴图时贴图会到它前面，再打开一次它就回到最前。
@@ -219,7 +239,7 @@ language=zh_CN
 
 ## 测试
 
-单元测试（`ctest`）覆盖坐标换算、整图按屏切分、贴图放置、贴图集合、会话读写、图片读写、快捷键的按键写法、选区交互，
+单元测试（`ctest`）覆盖坐标换算、整图按屏切分、贴图放置、贴图集合、旋转翻转、贴图裁剪、会话读写、图片读写、快捷键的按键写法、选区交互，
 以及每条文字都有中文翻译；`test_program` 在独立的 HOME 里不带桌面地启动真正的程序，检查导出失败、索引损坏、目录读不出来、坐标被改坏、清除会话、卸载、
 两个图形会话并存时不丢数据。
 
@@ -252,6 +272,9 @@ python3 tests/desktop/run_nested.py --real-portal
 
 - **Windows**：0.3.0 已在 Windows（MSVC 2022 + Qt 6.8.3，单屏）编译、通过单元测试、打出 ZIP 包并实测常驻进程、托盘、管理窗口避让与截图选区；
   开始菜单、自启动、注册表设置清理和热键设置在 0.2.0 上实测过。Windows 下的多显示器混合缩放、拔插显示器、注销重登自启动和 NSIS 安装包没有实测。
+- **裁剪、旋转、翻转**（0.4.0）：在嵌套 KWin 里按 1.0、1.475、1.5 三种缩放测过，还没有在真实的 KDE、GNOME、Windows 桌面上手动试过。
+- **macOS**：从来没有在 Mac 上编译或运行过。在 Linux 上用替身头文件检查过代码的类型，用替身函数跑过外围流程
+  （热键、授权提示、由桌面启动、`install` 和 `uninstall`）。
 - **X11**：没有运行过。
 - **真实 portal 的取图**：Portal 取图这条路是用一个模拟的 portal 服务测的（它返回嵌套 KWin 的整桌面图）；
   真实的 KDE portal 返回的图是否就是这个形状，没有确认。全局快捷键和应用身份登记则用真实的 portal 测过（见上）。

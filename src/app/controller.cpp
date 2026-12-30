@@ -12,9 +12,7 @@
 #include "ui/selection_overlay.h"
 #include "ui/selection_session.h"
 
-#ifdef Q_OS_WIN
-#include "platform/windows/win_hotkeys.h"
-#endif
+#include "platform/own_hotkeys.h"
 #ifdef Q_OS_LINUX
 #include "platform/linux/portal_bus.h"
 #include "platform/linux/portal_shortcuts.h"
@@ -30,6 +28,7 @@
 #include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -50,7 +49,6 @@
 #include <QSystemTrayIcon>
 #include <QUrl>
 
-#include <cmath>
 #include <utility>
 
 namespace pd {
@@ -116,6 +114,7 @@ class Controller::PinsAside
 public:
     explicit PinsAside(Controller *controller) : m_controller(controller)
     {
+        platform::activateProgram();
         ++m_controller->m_dialogs;
         update();
     }
@@ -306,6 +305,10 @@ void Controller::onCaptureFinished(quint64 requestId, const CaptureResult &resul
             return;
         }
         endCapture(i18n("The screen could not be captured. %1").arg(m_captureNotes.join(i18n("; "))), true);
+#ifdef Q_OS_MACOS
+        if (result.notAuthorized)
+            QTimer::singleShot(0, this, &Controller::explainScreenPermission);
+#endif
         return;
     }
 
@@ -438,10 +441,7 @@ void Controller::setPinsConcealed(bool on)
 
 QSize Controller::pinWindowSize(const PinState &state) const
 {
-    QSizeF size = state.fullSize();
-    if (state.compact)
-        size = compactLayout(state.image.size(), size, state.compactAnchorPx, PinWindow::compactSize()).windowSize;
-    return QSize(qMax(1, int(std::ceil(size.width() - 1e-6))), qMax(1, int(std::ceil(size.height() - 1e-6))));
+    return PinWindow::viewOf(state).window();
 }
 
 QList<QRect> Controller::pinRectsOn(const QString &screenName, const QUuid &except) const
@@ -578,8 +578,8 @@ void Controller::copyPin(const QUuid &id, bool closeAfter)
     const PinState *s = m_pins->find(id);
     if (!s)
         return;
-    // Always the whole original image, also for a collapsed or translucent pin.
-    QGuiApplication::clipboard()->setImage(s->image);
+    // Always the whole picture in its original pixels, also for a collapsed or translucent pin.
+    QGuiApplication::clipboard()->setImage(s->picture());
     if (closeAfter)
         m_pins->close(id);
 }
@@ -592,7 +592,7 @@ bool Controller::savePinTo(const QUuid &id, const QString &path, QString *error)
             *error = i18n("There is no such pin");
         return false;
     }
-    return exportImage(s->image, path, error);
+    return exportImage(s->picture(), path, error);
 }
 
 void Controller::savePinInteractive(const QUuid &id)
@@ -1056,7 +1056,7 @@ void Controller::buildTray()
             scheduleSave();
     });
     options->addAction(i18n("Clear local session…"), this, &Controller::clearSessionInteractive);
-#ifdef Q_OS_WIN
+#ifdef PINDESK_OWN_HOTKEYS
     options->addAction(i18n("Global hotkeys…"), this, &Controller::configureHotkeysInteractive);
 #endif
 
@@ -1089,10 +1089,12 @@ void Controller::createTrayIcon(int attempt)
         m_tray = new QSystemTrayIcon(makeIcon(), this);
         m_tray->setToolTip(i18n("PinDesk · Screenshot pins"));
         m_tray->setContextMenu(m_trayMenu);
+#ifndef Q_OS_MACOS  // there a click opens the menu, and is reported as well
         connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
             if (reason == QSystemTrayIcon::Trigger)
                 showPanel();
         });
+#endif
         m_tray->show();
         if (!m_earlyMessages.isEmpty())
             m_tray->showMessage(QStringLiteral("PinDesk"), m_earlyMessages.join(QLatin1Char('\n')), QSystemTrayIcon::Warning, 6000);
@@ -1212,6 +1214,7 @@ ManagePanel *Controller::showPanel()
     }
     if (m_panel->hasOwnFrame() && m_panel->isVisible() && !m_panel->isActiveWindow())
         m_panel->hide();  // a layer surface gets the keyboard when it appears
+    platform::activateProgram();
     m_panel->show();
     refreshPanelStatus();
     if (!m_panel->hasOwnFrame()) {
@@ -1282,42 +1285,76 @@ void Controller::leaveScreen(const QScreen *gone)
     }
 }
 
+// On macOS an action has its default key until the user changes or clears it. On Windows it has none
+// until the user names one: SETUNA2 and others may be using it.
+QString Controller::hotkeySetting(const ShortcutAction &action) const
+{
+    QString unset;
+#ifdef Q_OS_MACOS
+    unset = action.defaultKeys;
+#endif
+    return m_settings.value(QStringLiteral("hotkeys/") + action.id, unset).toString().trimmed();
+}
+
+// The first time the system itself has just asked, with a button that leads to its settings.
+void Controller::explainScreenPermission()
+{
+#ifdef Q_OS_MACOS
+    const QString asked = QStringLiteral("capture/askedForPermission");
+    if (!m_settings.value(asked, false).toBool()) {
+        m_settings.setValue(asked, true);
+        return;
+    }
+    if (m_dialogs > 0)
+        return;
+    const PinsAside aside(this);
+    QMessageBox box(QMessageBox::Information, QStringLiteral("PinDesk"),
+                    i18n("macOS does not allow PinDesk to record the screen yet, so there is nothing to select from.\n\n"
+                         "Switch PinDesk on under Privacy & Security → Screen & System Audio Recording, then quit PinDesk from its menu and "
+                         "start it again."),
+                    QMessageBox::Close, dialogParent());
+    const QAbstractButton *open = box.addButton(i18n("Open System Settings"), QMessageBox::AcceptRole);
+    box.exec();
+    if (box.clickedButton() == open)
+        QDesktopServices::openUrl(QUrl(QStringLiteral("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")));
+#endif
+}
+
 void Controller::setupHotkeys()
 {
-#ifdef Q_OS_WIN
+#ifdef PINDESK_OWN_HOTKEYS
     delete m_hotkeys;
     m_hotkeys = nullptr;
     m_hotkeyResults.clear();
 
-    // Off by default. Nothing is registered until the user names a key, and a key that is
-    // already taken (for example by SETUNA2) is reported instead of fought over.
+    // A key that is already taken (on Windows for example by SETUNA2) is reported instead of fought over.
     const QList<ShortcutAction> actions = defaultShortcutActions();
     bool any = false;
     for (const ShortcutAction &action : actions) {
-        if (!m_settings.value(QStringLiteral("hotkeys/") + action.id).toString().trimmed().isEmpty()) {
+        if (!hotkeySetting(action).isEmpty()) {
             any = true;
             break;
         }
     }
     if (!any)
         return;
-    m_hotkeys = new WinHotkeys(this);
-    connect(m_hotkeys, &WinHotkeys::triggered, this, &Controller::onShortcut);
+    m_hotkeys = new OwnHotkeys(this);
+    connect(m_hotkeys, &OwnHotkeys::triggered, this, &Controller::onShortcut);
     QHash<QString, QString> claimedBy;
-    QHash<WinHotkeySpec, QString> claimedByNative;
+    QHash<OwnHotkeySpec, QString> claimedByNative;
     for (const ShortcutAction &action : actions) {
-        const QString keys = m_settings.value(QStringLiteral("hotkeys/") + action.id).toString().trimmed();
+        const QString keys = hotkeySetting(action);
         if (keys.isEmpty())
             continue;
         const QKeySequence parsed(keys, QKeySequence::PortableText);
         const QString normalized = parsed.toString(QKeySequence::PortableText);
-        const WinHotkeySpec native = toWinHotkey(parsed);
-        HotkeyResult result{action.description, keys, {}};
+        const OwnHotkeySpec native = toOwnHotkey(parsed);
+        HotkeyResult result{action.description, parsed.isEmpty() ? keys : shownKeys(parsed), {}};
         const QString owner = (!normalized.isEmpty() && claimedBy.contains(normalized))
             ? claimedBy.value(normalized)
             : ((native.valid() && claimedByNative.contains(native)) ? claimedByNative.value(native) : QString());
         if (!owner.isEmpty()) {
-            result.error = i18n("%1 is already bound to “%2” in this program").arg(keys, owner);
+            result.error = i18n("%1 is already bound to “%2” in this program").arg(result.keys, owner);
             notify(result.error, true);
         } else {
             if (!normalized.isEmpty())
@@ -1348,7 +1385,7 @@ void Controller::setupHotkeys()
 
 void Controller::configureHotkeysInteractive()
 {
-#ifdef Q_OS_WIN
+#ifdef PINDESK_OWN_HOTKEYS
     if (m_dialogs > 0)
         return;
     const PinsAside aside(this);
@@ -1358,8 +1395,12 @@ void Controller::configureHotkeysInteractive()
     dialog.setMinimumWidth(420);
 
     auto *form = new QFormLayout(&dialog);
+#ifdef Q_OS_WIN
     auto *hint = new QLabel(i18n("Leave a field empty for no hotkey. Changes take effect when saved. The keys can also be edited in the "
                                  "registry under %1\\hotkeys.").arg(platform::settingsLocation()));
+#else
+    auto *hint = new QLabel(i18n("Leave a field empty for no hotkey. Changes take effect when saved."));
+#endif
     hint->setWordWrap(true);
     form->addRow(hint);
 
@@ -1375,23 +1416,23 @@ void Controller::configureHotkeysInteractive()
 
     QList<QKeySequenceEdit *> edits;
     QHash<QString, QString> seen;
-    QHash<WinHotkeySpec, QString> seenNative;
+    QHash<OwnHotkeySpec, QString> seenNative;
     QStringList dupNotes;
     for (const ShortcutAction &action : actions) {
         auto *row = new QHBoxLayout;
         auto *edit = new QKeySequenceEdit;
         edit->setMaximumSequenceLength(1);
-        const QString current = m_settings.value(QStringLiteral("hotkeys/") + action.id).toString().trimmed();
+        const QString current = hotkeySetting(action);
         if (!current.isEmpty()) {
             const QKeySequence parsed(current, QKeySequence::PortableText);
             const QString normalized = parsed.toString(QKeySequence::PortableText);
-            const WinHotkeySpec native = toWinHotkey(parsed);
+            const OwnHotkeySpec native = toOwnHotkey(parsed);
             const QString owner = (!normalized.isEmpty() && seen.contains(normalized))
                 ? seen.value(normalized)
                 : ((native.valid() && seenNative.contains(native)) ? seenNative.value(native) : QString());
             if (!owner.isEmpty()) {
                 dupNotes.append(i18n("%1 is used twice: “%2” keeps it, and the other field was cleared")
-                                    .arg(normalized, owner));
+                                    .arg(shownKeys(parsed), owner));
             } else {
                 if (!normalized.isEmpty())
                     seen.insert(normalized, action.description);
@@ -1413,13 +1454,13 @@ void Controller::configureHotkeysInteractive()
         connect(edits.at(i), &QKeySequenceEdit::keySequenceChanged, &dialog, [i, &actions, &edits, tell](const QKeySequence &seq) {
             if (seq.isEmpty())
                 return;
-            const WinHotkeySpec native = toWinHotkey(seq);
+            const OwnHotkeySpec native = toOwnHotkey(seq);
             QStringList cleared;
             for (int j = 0; j < edits.size(); ++j) {
                 if (j == i)
                     continue;
                 const QKeySequence other = edits.at(j)->keySequence();
-                const bool same = other == seq || (native.valid() && toWinHotkey(other) == native);
+                const bool same = other == seq || (native.valid() && toOwnHotkey(other) == native);
                 if (!same)
                     continue;
                 const QSignalBlocker blocker(edits.at(j));
@@ -1428,7 +1469,7 @@ void Controller::configureHotkeysInteractive()
             }
             if (!cleared.isEmpty()) {
                 tell(i18n("%1 was moved from “%2” to “%3” (“Cancel” undoes this)")
-                         .arg(seq.toString(QKeySequence::PortableText), cleared.join(i18n(", ")), actions.at(i).description));
+                         .arg(shownKeys(seq), cleared.join(i18n(", ")), actions.at(i).description));
             }
         });
     }
@@ -1447,7 +1488,7 @@ void Controller::configureHotkeysInteractive()
     connect(buttons, &QDialogButtonBox::accepted, &dialog, [&actions, &edits, &dialog, tell] {
         QStringList problems;
         for (int i = 0; i < edits.size(); ++i) {
-            const QString problem = edits.at(i)->keySequence().isEmpty() ? QString() : winKeyProblem(edits.at(i)->keySequence());
+            const QString problem = edits.at(i)->keySequence().isEmpty() ? QString() : ownKeyProblem(edits.at(i)->keySequence());
             if (!problem.isEmpty())
                 problems.append(i18n("%1: %2").arg(actions.at(i).description, problem));
         }
@@ -1468,10 +1509,14 @@ void Controller::configureHotkeysInteractive()
         for (int i = 0; i < actions.size(); ++i) {
             const QString key = QStringLiteral("hotkeys/") + actions.at(i).id;
             const QString seq = edits.at(i)->keySequence().toString(QKeySequence::PortableText).trimmed();
+#ifdef Q_OS_MACOS
+            m_settings.setValue(key, seq);  // empty: no key, not the default one
+#else
             if (seq.isEmpty())
                 m_settings.remove(key);
             else
                 m_settings.setValue(key, seq);
+#endif
         }
         m_settings.sync();
     }
@@ -1586,7 +1631,7 @@ void Controller::reloadIntegration()
     // KWin may allow the direct capture now, and the desktop knows whose shortcuts these are.
     m_kwinAuthorized = -1;
     m_toldAboutAuthorization = false;
-#ifdef Q_OS_WIN
+#ifdef PINDESK_OWN_HOTKEYS
     m_settings.sync();
     setupHotkeys();
 #endif
@@ -1703,7 +1748,7 @@ ipc::Reply Controller::execute(const Command &command, const QString &workingDir
             for (const QUuid &id : m_pins->ids()) {
                 const PinState *s = m_pins->find(id);
                 lines.append(i18n("%1  %2×%3 pixels  %4 (%5,%6)  %7%8")
-                                 .arg(++index).arg(s->image.width()).arg(s->image.height()).arg(s->screenName)
+                                 .arg(++index).arg(s->pictureSize().width()).arg(s->pictureSize().height()).arg(s->screenName)
                                  .arg(s->pos.x()).arg(s->pos.y())
                                  .arg(m_pins->isUserHidden(id) ? i18n("hidden") : i18n("shown"),
                                       s->compact ? i18n("  folded") : QString()));
@@ -1797,13 +1842,19 @@ QJsonObject Controller::stateJson() const
         o.insert(QStringLiteral("y"), s->pos.y());
         o.insert(QStringLiteral("width"), size.width());
         o.insert(QStringLiteral("height"), size.height());
-        o.insert(QStringLiteral("imageWidth"), s->image.width());
-        o.insert(QStringLiteral("imageHeight"), s->image.height());
+        o.insert(QStringLiteral("imageWidth"), s->pictureSize().width());
+        o.insert(QStringLiteral("imageHeight"), s->pictureSize().height());
+        const QRect part = s->part();
+        o.insert(QStringLiteral("crop"), QJsonArray{part.x(), part.y(), part.width(), part.height()});
+        o.insert(QStringLiteral("rotation"), s->orientation.rotation);
+        o.insert(QStringLiteral("mirrored"), s->orientation.mirrored);
         o.insert(QStringLiteral("zoom"), s->zoom);
         o.insert(QStringLiteral("opacity"), s->opacity);
         o.insert(QStringLiteral("compact"), s->compact);
         o.insert(QStringLiteral("hidden"), m_pins->isUserHidden(id));
         o.insert(QStringLiteral("shown"), window && window->isShownToUser());
+        if (const QRect frame = window ? window->cropFrame() : QRect(); !frame.isEmpty())
+            o.insert(QStringLiteral("cropFrame"), QJsonArray{frame.x(), frame.y(), frame.width(), frame.height()});
         pins.append(o);
     }
     root.insert(QStringLiteral("pins"), pins);

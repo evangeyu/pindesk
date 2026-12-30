@@ -45,6 +45,10 @@ QPointF expandTopLeft(const QPointF &compactTopLeft, const QSize &imagePx, const
 // Keeps at least `minVisible` units of the window inside `bounds` on each axis.
 QPoint clampTopLeft(const QPoint &topLeft, const QSize &size, const QRect &bounds, int minVisible);
 
+// The nearest place where all of the window is on a screen of the given size. One that is larger
+// than the screen covers it.
+QPoint keepOnScreen(const QPoint &topLeft, const QSize &size, const QSize &screen);
+
 // Where a window goes when its screen changes from one size to another: the same relative
 // place. One that was entirely on the screen stays so if it still fits; any other keeps at
 // least `minVisible` units on it.

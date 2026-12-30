@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 EvangeYu
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.22)
-project(PinDesk VERSION 0.3.0 LANGUAGES CXX)
+project(PinDesk VERSION 0.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,6 +27,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network)
 add_library(pd_core STATIC
   src/core/geometry.cpp
   src/core/i18n.cpp
+  src/core/orientation.cpp
   src/core/screen_layout.cpp
   src/core/placement.cpp
   src/core/pin_manager.cpp
@@ -40,9 +41,11 @@ target_link_libraries(pd_core PUBLIC Qt6::Gui)
 
 # --- ui: the same selection overlay and pin view on every platform. --------------------
 add_library(pd_ui STATIC
+  src/ui/frame_edit.cpp
   src/ui/selection_overlay.cpp
   src/ui/selection_session.cpp
   src/ui/ghost_drag.cpp
+  src/ui/pin_crop.cpp
   src/ui/pin_window.cpp
   src/ui/manage_panel.cpp
   src/platform/window_backend.cpp
@@ -65,7 +68,9 @@ add_executable(pindesk WIN32
 )
 target_link_libraries(pindesk PRIVATE pd_ui Qt6::Network)
 target_compile_definitions(pindesk PRIVATE PINDESK_VERSION="${PROJECT_VERSION}")
-install(TARGETS pindesk RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(NOT APPLE)
+  install(TARGETS pindesk RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
 
 if(WIN32)
   target_sources(pindesk PRIVATE
@@ -88,7 +93,61 @@ if(WIN32)
   set(CPACK_NSIS_DISPLAY_NAME "PinDesk")
   set(CPACK_PACKAGE_EXECUTABLES pindesk "PinDesk")
   set(CPACK_NSIS_MODIFY_PATH OFF)
-elseif(UNIX AND NOT APPLE)
+elseif(APPLE)
+  if(CMAKE_OSX_DEPLOYMENT_TARGET AND CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS 14.0)
+    message(FATAL_ERROR "PinDesk needs macOS 14: set CMAKE_OSX_DEPLOYMENT_TARGET to 14.0, or use the preset macos-release.")
+  endif()
+  enable_language(OBJCXX)
+  set(CMAKE_OBJCXX_STANDARD 20)
+  set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+  target_sources(pindesk PRIVATE
+    src/platform/mac/mac_capture.h
+    src/platform/mac/mac_capture.mm
+    src/platform/mac/mac_hotkeys.h
+    src/platform/mac/mac_hotkeys.cpp
+    src/platform/mac/mac_integration.cpp
+    src/platform/mac/mac_launch.cpp
+    src/platform/mac/mac_windows.mm
+    resources/pindesk.icns
+  )
+  set_source_files_properties(src/platform/mac/mac_capture.mm src/platform/mac/mac_windows.mm
+                              PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  set_source_files_properties(resources/pindesk.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  target_link_libraries(pindesk PRIVATE
+    "-framework AppKit" "-framework Carbon" "-framework CoreGraphics" "-framework QuartzCore" "-framework ScreenCaptureKit")
+  configure_file(packaging/macos/Info.plist.in ${CMAKE_CURRENT_BINARY_DIR}/Info.plist.in @ONLY)
+  set_target_properties(pindesk PROPERTIES
+    OUTPUT_NAME PinDesk
+    MACOSX_BUNDLE TRUE
+    MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_BINARY_DIR}/Info.plist.in)
+
+  # The permission to record the screen belongs to the signature. "-" is a signature without an identity:
+  # it changes with every build, and macOS asks again. A certificate of your own keeps the permission.
+  set(PINDESK_CODESIGN_IDENTITY "-" CACHE STRING "Name of the certificate in the keychain that signs PinDesk.app")
+  if(NOT PINDESK_CODESIGN_IDENTITY STREQUAL "-")
+    add_custom_command(TARGET pindesk POST_BUILD
+      COMMAND codesign --force --sign ${PINDESK_CODESIGN_IDENTITY} $<TARGET_BUNDLE_DIR:pindesk> VERBATIM)
+  endif()
+
+  install(CODE "get_filename_component(CMAKE_INSTALL_PREFIX \"\${CMAKE_INSTALL_PREFIX}\" ABSOLUTE)")
+  # In this order: the app, the licence texts, Qt's frameworks (macdeployqt), and the signature over all of it.
+  install(TARGETS pindesk BUNDLE DESTINATION .)
+  install(FILES LICENSE THIRD-PARTY-NOTICES.md THIRD-PARTY-NOTICES.zh-CN.md
+                packaging/windows/licenses/LGPL-3.0.txt packaging/windows/licenses/GPL-3.0.txt
+          DESTINATION PinDesk.app/Contents/Resources/licenses)
+  qt_generate_deploy_app_script(TARGET pindesk OUTPUT_SCRIPT deploy_script NO_UNSUPPORTED_PLATFORM_ERROR)
+  install(SCRIPT ${deploy_script})
+  install(CODE "
+    execute_process(COMMAND codesign --force --deep --sign \"${PINDESK_CODESIGN_IDENTITY}\"
+                            \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/PinDesk.app\"
+                    RESULT_VARIABLE signed)
+    if(NOT signed EQUAL 0)
+      message(FATAL_ERROR \"codesign failed\")
+    endif()")
+  set(CPACK_GENERATOR DragNDrop)
+  set(CPACK_DMG_VOLUME_NAME "PinDesk")
+  set(CPACK_DMG_SLA_USE_RESOURCE_FILE_LICENSE OFF)
+elseif(UNIX)
   find_package(Qt6 6.5 REQUIRED COMPONENTS DBus)
   target_sources(pindesk PRIVATE
     src/platform/linux/kwin_capture.cpp
@@ -182,13 +241,17 @@ if(BUILD_TESTING)
   endfunction()
   pd_test(test_geometry pd_core)
   pd_test(test_screen_layout pd_core)
+  pd_test(test_orientation pd_core)
   pd_test(test_pins pd_core)
   pd_test(test_session pd_core)
   pd_test(test_images pd_core)
   pd_test(test_shortcuts pd_core)
   pd_test(test_translations pd_core)
   target_compile_definitions(test_translations PRIVATE PINDESK_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  pd_test(test_mac_launch pd_core)
+  target_sources(test_mac_launch PRIVATE src/platform/mac/mac_launch.cpp)
   pd_test(test_selection pd_ui)
+  pd_test(test_pin_window pd_ui)
 
   if(UNIX AND NOT APPLE)
     # The real program, started without a display and with a home folder of its own.

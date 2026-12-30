@@ -18,16 +18,23 @@
       "inherits": "base",
       "cacheVariables": { "CMAKE_INSTALL_PREFIX": "/usr", "PINDESK_LAYER_SHELL": "OFF" }
     },
-    { "name": "windows-release", "inherits": "base" }
+    { "name": "windows-release", "inherits": "base" },
+    {
+      "name": "macos-release",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0" }
+    }
   ],
   "buildPresets": [
     { "name": "linux-release", "configurePreset": "linux-release" },
     { "name": "linux-plain-windows", "configurePreset": "linux-plain-windows" },
-    { "name": "windows-release", "configurePreset": "windows-release" }
+    { "name": "windows-release", "configurePreset": "windows-release" },
+    { "name": "macos-release", "configurePreset": "macos-release" }
   ],
   "testPresets": [
     { "name": "linux-release", "configurePreset": "linux-release", "output": { "outputOnFailure": true } },
     { "name": "linux-plain-windows", "configurePreset": "linux-plain-windows", "output": { "outputOnFailure": true } },
-    { "name": "windows-release", "configurePreset": "windows-release", "output": { "outputOnFailure": true } }
+    { "name": "windows-release", "configurePreset": "windows-release", "output": { "outputOnFailure": true } },
+    { "name": "macos-release", "configurePreset": "macos-release", "output": { "outputOnFailure": true } }
   ]
 }

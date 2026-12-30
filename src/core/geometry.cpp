@@ -101,6 +101,14 @@ QPoint clampTopLeft(const QPoint &topLeft, const QSize &size, const QRect &bound
                   std::clamp(topLeft.y(), minY, std::max(minY, maxY)));
 }
 
+QPoint keepOnScreen(const QPoint &topLeft, const QSize &size, const QSize &screen)
+{
+    if (screen.isEmpty())
+        return topLeft;
+    const auto along = [](int at, int length, int room) { return std::clamp(at, std::min(0, room - length), std::max(0, room - length)); };
+    return QPoint(along(topLeft.x(), size.width(), screen.width()), along(topLeft.y(), size.height(), screen.height()));
+}
+
 QPoint carryOver(const QPoint &topLeft, const QSize &size, const QSize &from, const QSize &to, int minVisible)
 {
     if (from.isEmpty() || to.isEmpty() || from == to)
@@ -109,7 +117,7 @@ QPoint carryOver(const QPoint &topLeft, const QSize &size, const QSize &from, co
                        int(std::lround(double(topLeft.y()) * to.height() / from.height())));
     const bool wasWhole = QRect(QPoint(0, 0), from).contains(QRect(topLeft, size));
     if (wasWhole && size.width() <= to.width() && size.height() <= to.height())
-        return QPoint(std::clamp(moved.x(), 0, to.width() - size.width()), std::clamp(moved.y(), 0, to.height() - size.height()));
+        return keepOnScreen(moved, size, to);
     return clampTopLeft(moved, size, QRect(QPoint(0, 0), to), minVisible);
 }
 

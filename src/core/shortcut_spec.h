@@ -40,7 +40,28 @@ WinHotkeySpec toWinHotkey(const QKeySequence &keys);
 // Why this cannot be registered as a Windows global hotkey; empty when it can.
 QString winKeyProblem(const QKeySequence &keys);
 
-// One key the program asked the system for (Windows), and what came of it.
+// macOS RegisterEventHotKey parameters: Carbon modifier bits and a virtual key code (kVK_*), which
+// stands for a place on the US keyboard. Qt calls the Command key Ctrl and the Control key Meta there.
+struct MacHotkeySpec {
+    static constexpr quint32 kNone = 0xffff;  // 0 is the A key
+    quint32 modifiers = 0;
+    quint32 keyCode = kNone;
+    bool valid() const { return keyCode != kNone; }
+    bool operator==(const MacHotkeySpec &) const = default;
+};
+size_t qHash(const MacHotkeySpec &key, size_t seed = 0) noexcept;
+MacHotkeySpec toMacHotkey(const QKeySequence &keys);
+
+// Why this cannot be registered as a global hotkey on macOS; empty when it can.
+QString macKeyProblem(const QKeySequence &keys);
+
+// Keys as the user knows them: "Ctrl+Alt+1", on macOS with the signs of its keyboard.
+QString shownKeys(const QKeySequence &keys);
+// The same for a text that names keys, such as "Copy\tCtrl+C". macKeyNames() always translates.
+QString keyNames(const QString &text);
+QString macKeyNames(QString text);
+
+// One key the program asked the system for (Windows and macOS), and what came of it.
 struct HotkeyResult {
     QString description;
     QString keys;

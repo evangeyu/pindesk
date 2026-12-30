@@ -13,6 +13,10 @@
 #include <QSet>
 #include <QSettings>
 
+#ifdef Q_OS_MACOS
+#include "platform/mac/mac_capture.h"
+#include "platform/mac/mac_windows.h"
+#endif
 #ifdef Q_OS_LINUX
 #include "platform/linux/kwin_capture.h"
 #include "platform/linux/layer_shell_backend.h"
@@ -62,6 +66,10 @@ SessionInfo sessionInfo()
     info.windows = true;
     if (info.desktop.isEmpty())
         info.desktop = QStringLiteral("Windows");
+#endif
+#ifdef Q_OS_MACOS
+    if (info.desktop.isEmpty())
+        info.desktop = QStringLiteral("macOS");
 #endif
     return info;
 }
@@ -176,7 +184,11 @@ std::unique_ptr<WindowBackend> createWindowBackend(QStringList *notes)
 #else
     Q_UNUSED(notes);
 #endif
+#ifdef Q_OS_MACOS
+    return std::make_unique<MacWindowBackend>();
+#else
     return std::make_unique<PlainWindowBackend>();
+#endif
 }
 
 QList<CaptureBackend *> createCaptureBackends(QObject *parent, bool removePortalFile, QStringList *notes)
@@ -205,7 +217,10 @@ QList<CaptureBackend *> createCaptureBackends(QObject *parent, bool removePortal
     Q_UNUSED(removePortalFile);
     Q_UNUSED(forced);
     Q_UNUSED(notes);
-    backends.append(new QtScreenCapture(parent));
+#ifdef Q_OS_MACOS
+    // No second way: without the permission every other one returns the bare wallpaper.
+    backends.append(new MacScreenCapture(parent));
+#endif
 #endif
     if (backends.isEmpty())
         backends.append(new QtScreenCapture(parent));
@@ -217,7 +232,23 @@ QString desktopId()
     return QStringLiteral("io.github.pindesk");
 }
 
-#if !defined(Q_OS_LINUX) && !defined(Q_OS_WIN)
+#ifndef Q_OS_MACOS
+void activateProgram() {}
+
+bool startedOutsideDesktop()
+{
+    return false;
+}
+
+bool startThroughDesktop(QString *error)
+{
+    if (error)
+        error->clear();
+    return false;
+}
+#endif
+
+#if !defined(Q_OS_LINUX) && !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
 QString desktopEntryPath()
 {
     return {};
@@ -241,7 +272,7 @@ bool autostartEnabled()
 bool setAutostart(bool, QString *message)
 {
     if (message)
-        *message = i18n("Starting at login is only implemented on Linux and Windows so far");
+        *message = i18n("Starting at login is not implemented on this system");
     return false;
 }
 
@@ -255,7 +286,7 @@ bool forgetDesktopShortcuts(QString *message)
 bool installDesktopEntry(QString *message)
 {
     if (message)
-        *message = i18n("A launcher entry can only be installed on Linux and Windows");
+        *message = i18n("A launcher entry cannot be installed on this system");
     return false;
 }
 
@@ -265,11 +296,14 @@ bool uninstallDesktopEntry(QString *message)
 }
 #endif
 
-#ifndef Q_OS_WIN
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
 QString shortcutStatus()
 {
     return i18n("Bind commands in the desktop's shortcut settings (this program takes no global keys itself)");
 }
+#endif
+
+#ifndef Q_OS_WIN
 
 QString settingsLocation()
 {

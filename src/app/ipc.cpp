@@ -23,7 +23,7 @@ namespace {
 
 constexpr qint64 kMaxMessage = 64 * 1024;
 
-QString sanitized(QString text)
+[[maybe_unused]] QString sanitized(QString text)
 {
     for (QChar &c : text) {
         if (!c.isLetterOrNumber() && c != QLatin1Char('-') && c != QLatin1Char('_'))
@@ -39,6 +39,9 @@ QString sessionKey()
     DWORD sessionId = 0;
     ProcessIdToSessionId(GetCurrentProcessId(), &sessionId);
     return sanitized(qEnvironmentVariable("USERNAME") + QLatin1Char('-') + QString::number(sessionId));
+#elif defined(Q_OS_MACOS)
+    // One session per user. (DISPLAY is only set in terminals, when an X server is installed.)
+    return QStringLiteral("aqua");
 #else
     QString display = qEnvironmentVariable("WAYLAND_DISPLAY");
     if (display.isEmpty())

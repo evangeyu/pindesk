@@ -17,6 +17,8 @@ PinDesk 自身的代码按 [MIT](LICENSE) 发布。运行时动态链接下面�
 - **deb 包**只依赖发行版自己的 Qt、LayerShellQt 和 libwayland，不附带这些库。
 - **Windows 安装包**会附带 Qt 的 DLL。Qt 以动态链接方式使用，用户可以换成自己构建的兼容版本；
   安装包里同时附上 LGPL-3.0 和 GPL-3.0 全文（`packaging/windows/licenses/`）。
+- **macOS 应用**里带有 Qt 的框架，同样是动态链接，可以替换；替换后要重新签名
+  （`codesign --force --deep --sign - PinDesk.app`）。同样的许可证全文在 `PinDesk.app/Contents/Resources/licenses`。
   附带的 Qt 版本的源码可从 https://download.qt.io/official_releases/qt/ 取得。
 
 ## 参考项目

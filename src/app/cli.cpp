@@ -48,7 +48,7 @@ QString helpText()
         "  manage                     open the management window\n"
         "  cancel                     cancel the capture in progress\n"
         "  list [--json]              list the pins and the current state\n"
-        "  save <number|id> <file>    save the original image of a pin (the extension decides the format)\n"
+        "  save <number|id> <file>    save a pin in its original pixels (the extension decides the format)\n"
         "  close <number|id|all>      close pins\n"
         "  doctor [--json]            report the capture method, the kind of pin windows and the monitors\n"
         "  clear-session              delete the session saved by this program (exported files stay)\n"

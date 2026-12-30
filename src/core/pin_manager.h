@@ -4,6 +4,8 @@
 // window backend changed); the entries here stay until the user closes them.
 #pragma once
 
+#include "core/orientation.h"
+
 #include <QHash>
 #include <QImage>
 #include <QList>
@@ -25,19 +27,40 @@ struct PinState {
     static constexpr double kMinOpacity = 0.2;
 
     QUuid id;
-    QImage image;             // original pixels; never scaled or dimmed
-    QSizeF baseSize;          // logical size at zoom 1
+    QImage image;             // original pixels; never scaled, dimmed, cropped or turned
+    QSizeF baseSize;          // logical size of the whole image at zoom 1
+    QRect crop;               // the part of the image that is shown; empty: all of it
+    Orientation orientation;  // how that part is mirrored and turned
     double zoom = 1.0;
     double opacity = 1.0;
     bool compact = false;
-    QPointF compactAnchorPx;  // content point kept visible while compact
+    QPointF compactAnchorPx;  // point of the image kept visible while compact
     QString screenName;
     QPoint pos;               // top-left relative to the screen, logical
     bool hasPos = false;      // false: position unknown, let the desktop place it
     QSize screenSize;         // size of that screen when the position was recorded
     int order = 0;
 
-    QSizeF fullSize() const { return baseSize * zoom; }
+    // What the user sees: the image, cropped and turned.
+    QRect part() const { return crop.isEmpty() ? image.rect() : crop; }
+    bool isRearranged() const { return !crop.isEmpty() || !orientation.isPlain(); }
+    QSize pictureSize() const { return pd::pictureSize(part(), orientation); }
+    QImage picture() const;  // made once, and again only when one of its ingredients changes
+    void forgetPicture() const { m_made = {}; }
+    QPointF compactAnchor() const { return imageToPicture(compactAnchorPx, part(), orientation); }
+
+    // Logical size of the picture.
+    QSizeF sizeAt(double atZoom) const;
+    QSizeF fullSize() const { return sizeAt(zoom); }
+
+private:
+    struct Made {
+        QImage picture;
+        qint64 of = 0;  // QImage::cacheKey() of the image
+        QRect part;
+        Orientation orientation;
+    };
+    mutable Made m_made;
 };
 
 class PinManager : public QObject
@@ -74,6 +97,7 @@ signals:
     void added(const QUuid &id);
     void removed(const QUuid &id);
     void changed(const QUuid &id);
+    void pictureChanged(const QUuid &id);            // cropped, turned or restored; comes before changed()
     void visibilityChanged();
 
 private:

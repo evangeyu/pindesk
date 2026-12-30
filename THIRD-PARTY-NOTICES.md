@@ -18,6 +18,8 @@ The unit tests also use Qt Test (same licence as Qt), which is not distributed w
 - The **deb package** only depends on the distribution's own Qt, LayerShellQt and libwayland. It does not contain them.
 - The **Windows installer** contains Qt's DLLs. Qt is linked dynamically, so users can replace it with a compatible
   build of their own. The full texts of LGPL-3.0 and GPL-3.0 are included (`packaging/windows/licenses/`).
+- The **macOS app** contains Qt's frameworks, also linked dynamically and replaceable; the app has to be signed again afterwards
+  (`codesign --force --deep --sign - PinDesk.app`). The same licence texts are in `PinDesk.app/Contents/Resources/licenses`.
   The source code of the Qt version included is available from https://download.qt.io/official_releases/qt/.
 
 ## Reference projects

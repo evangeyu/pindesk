@@ -3,7 +3,8 @@
 English | [简体中文](README.zh-CN.md)
 
 Capture a region of the screen and pin it to the desktop, in place and always on top, until you close it.
-C++20 + Qt 6 Widgets + CMake, one code base for Linux (mainly KDE Plasma on Wayland) and Windows.
+C++20 + Qt 6 Widgets + CMake, one code base for Linux (mainly KDE Plasma on Wayland) and Windows. The part for macOS 14 and newer
+is written, but it has never been compiled or run on a Mac.
 It can be used next to SETUNA2; neither reads or writes the other's settings or caches.
 
 This project was made by Claude and is released under the [MIT](LICENSE) licence. Six open-source screenshot projects
@@ -28,6 +29,8 @@ The ways to take the picture are tried in this order; `pindesk doctor` reports w
    picture of the whole desktop, which is cut along the positions of the monitors. With mixed scales the compositor has
    enlarged the screen with the lower scale, so a pin from there has the right size but not the original pixels.
 3. **Qt, screen by screen** (Windows, X11): one `QScreen::grabWindow` per screen.
+
+macOS only uses ScreenCaptureKit: one picture per screen in its own pixels.
 
 ## Building
 
@@ -72,6 +75,8 @@ Windows: with Qt 6 (the MSVC version) installed, run `cmake --preset windows-rel
 `cmake --build --preset windows-release`; `cpack -G NSIS` makes an installer.
 The steps are described in [packaging/windows/README.md](packaging/windows/README.md). How far this has been verified is
 stated in [What has not been verified](#what-has-not-been-verified).
+
+macOS: the preset is `macos-release`, and `cpack` makes a disk image; see [packaging/macos/README.md](packaging/macos/README.md).
 
 ## Installation and shortcuts (KDE Plasma on Wayland)
 
@@ -147,6 +152,12 @@ The commands are the same, but the desktop has rules of its own:
 is stored in the current user's registry. No global hotkey is registered by default; set them under
 "Options → Global hotkeys…" in the tray menu, which takes effect as soon as it is saved.
 
+### macOS
+
+`install` sets the program to start at login and starts it. ⌘⌥1, ⌘⌥2 and ⌘⌥V are registered from the beginning and can be changed
+under "Options → Global hotkeys…" in the menu of the icon in the menu bar. At the first capture macOS asks for the permission to
+record the screen. The details, and what to check on the first Mac, are in [packaging/macos/README.md](packaging/macos/README.md).
+
 ### Language
 
 The program speaks Chinese if that is the first language of the system, and English otherwise. To choose one yourself, write this
@@ -157,7 +168,7 @@ to `~/.config/pindesk/pindesk.conf` and restart the program (`pindesk quit`, the
 language=zh_CN
 ```
 
-The other value is `en`. On Windows it is the value `language` in the registry under `HKCU\Software\pindesk\pindesk\ui`. KDE's
+The other value is `en`. On macOS the file is `~/.config/pindesk/pindesk.ini`. On Windows it is the value `language` in the registry under `HKCU\Software\pindesk\pindesk\ui`. KDE's
 shortcut settings keep showing the names from the first registration; `uninstall` and `install` renew them, and the keys go back
 to the defaults. The texts in the source code are English, and all Chinese ones are in `translations/pindesk_zh_CN.ts`.
 
@@ -189,7 +200,13 @@ On a pin:
 - Drag with the left button to move it, also across to another screen in one go, even when the two differ in resolution and
   scale. The wheel zooms, and the point under the pointer stays where it is; Ctrl+0 resets the zoom; Shift+wheel changes the opacity.
 - A double click folds it into a small piece (showing what is around the point you clicked); another one unfolds it in its old place.
-- Ctrl+C copies the original image, Ctrl+S saves it, Esc closes the pin; the right button opens the full menu. Saving writes
+- T crops it, R turns it 90° clockwise, Alt+H and Alt+V flip it. "Restore the whole original picture" in the menu undoes all of
+  that. A strip that is turned in a corner of the screen is moved so that all of it can be seen.
+- While cropping, what will be cut off is dark. Drag an edge or a corner of the frame, drag the inside to move it, or drag beside it
+  (or anywhere, as long as the frame is around everything) to draw a new one. The arrow keys move it by 1 source pixel (Ctrl: by 10,
+  Shift: resize). Enter or a double click crops, Esc or the right button leave the pin as it was. What is left stays where it is on
+  the screen (on GNOME the desktop decides).
+- Ctrl+C copies the picture, Ctrl+S saves it: cropped and turned as you see it, in its original pixels whatever the zoom. Esc closes the pin; the right button opens the full menu. Saving writes
   a temporary file first and replaces the target only when that succeeded, so a failure does not damage an existing file.
   While a dialog such as "Save as" is open, the pins step aside; they return when it is closed.
 - A pin closed with Alt+F4 or from the window list counts as closed too and can be brought back.
@@ -224,6 +241,10 @@ Command line (while the background process is running, it carries out these comm
 
 Exit codes: 0 success, 1 failure, 2 wrong usage, 3 the background process is not running, 4 a capture is in progress.
 
+**What was cropped away is not gone.** The program keeps the whole image so that it can be restored: in memory while the pin exists
+(also closed ones that can still be reopened), and in the session files if restoring pins is switched on. Copied and saved pictures
+do not contain it. To get rid of it for good, copy or save the cropped picture, pin that, and close the first pin.
+
 ## Restoring pins that were not closed
 
 "Restore unclosed pins at the next start" is off by default and can be switched on under "Options" in the tray menu. The data
@@ -253,7 +274,7 @@ is in `~/.local/share/pindesk/pindesk/session/v1/`.
   top and decides where it is; no KWin rule is needed. During a drag the window that received the button press stays where it is
   and keeps receiving the pointer, so the coordinates are always exact. A shadow window that takes no input follows the pointer,
   and the pin lands where you let go.
-- **Ordinary windows** (Windows, X11, other Wayland desktops, or `PINDESK_LAYER_SHELL=0`): on Windows and X11 the program keeps
+- **Ordinary windows** (Windows, macOS, X11, other Wayland desktops, or `PINDESK_LAYER_SHELL=0`): on Windows, macOS and X11 the program keeps
   them on top and positions them itself. On Wayland an ordinary window can do neither: the desktop decides where it appears. To
   keep it on top, use the window menu (Alt+Space) on GNOME, or import `packaging/linux/PinDesk.kwinrule` on KDE (System Settings →
   Window Management → Window Rules → Import). The file has two rules, one for the pins and one for the management window. If you
@@ -265,8 +286,9 @@ full-screen windows), and `doctor` says so.
 
 ## Tests
 
-The unit tests (`ctest`) cover coordinate conversion, cutting the picture per screen, placing pins, the set of pins, reading
-and writing the session and images, the notation of shortcuts, the selection, and that every text has a Chinese translation.
+The unit tests (`ctest`) cover coordinate conversion, cutting the picture per screen, placing pins, the set of pins, turning
+and flipping, cropping in a pin, reading and writing the session and images, the notation of shortcuts, the selection, and that every
+text has a Chinese translation.
 `test_program` starts the real program with a HOME of its own and no desktop. It checks that no data is lost when an export
 fails, the index is damaged, a folder cannot be read, coordinates are corrupted, the session is cleared, the program is
 uninstalled or two graphical sessions run at the same time.
@@ -311,6 +333,10 @@ pin windows.
   overlay); the Start menu entry, start at login, removal of registry settings and hotkey settings were tested on 0.2.0.
   Mixed-scale multiple monitors, plugging monitors in and out, start at login across a real logout/login and the NSIS
   installer have not been tested on Windows.
+- **Cropping, turning and flipping** (0.4.0): tested in the nested KWin at the scales 1.0, 1.475 and 1.5, but not yet by hand on
+  a real KDE, GNOME or Windows desktop.
+- **macOS**: never compiled or run on a Mac. On Linux the code was checked against stand-ins for Apple's headers, and what the program
+  does around it (hotkeys, permission, start through the desktop, `install` and `uninstall`) was run with stand-ins for Apple's functions.
 - **X11**: never run.
 - **Captures through the real portal**: this path was tested with a stand-in portal that returns the nested KWin's whole desktop.
   Whether the real KDE portal returns a picture of this shape has not been confirmed. Global shortcuts and the registration of the

@@ -121,6 +121,51 @@ private slots:
             QVERIFY2(!valid(bad), bad);
     }
 
+    void macHotkeysUseTheCommandKeyForCtrl()
+    {
+        auto keys = [](const char *text) { return QKeySequence(QString::fromLatin1(text), QKeySequence::PortableText); };
+        auto spec = [keys](const char *text) { return toMacHotkey(keys(text)); };
+        constexpr quint32 command = 0x0100, shift = 0x0200, option = 0x0800, control = 0x1000;
+
+        QCOMPARE(spec("Ctrl+Alt+1"), (MacHotkeySpec{command | option, 0x12}));
+        QCOMPARE(spec("Ctrl+Alt+V"), (MacHotkeySpec{command | option, 0x09}));
+        QCOMPARE(spec("Meta+Shift+F5"), (MacHotkeySpec{control | shift, 0x60}));
+        QVERIFY(spec("Ctrl+A").valid());  // its key code is 0
+        QCOMPARE(spec("Ctrl+A").keyCode, quint32(0));
+        QCOMPARE(spec("Ctrl+!"), spec("Ctrl+Shift+1"));
+        QCOMPARE(spec("Ctrl+?"), spec("Ctrl+Shift+/"));
+        QCOMPARE(spec("Ctrl+Num+1"), (MacHotkeySpec{command, 0x53}));
+        QCOMPARE(spec("Ctrl+Num++"), (MacHotkeySpec{command, 0x45}));
+
+        for (const ShortcutAction &action : defaultShortcutActions()) {
+            if (!action.defaultKeys.isEmpty())
+                QCOMPARE(macKeyProblem(QKeySequence(action.defaultKeys, QKeySequence::PortableText)), QString());
+        }
+        for (const char *good : {"F1", "Shift+F19", "Meta+Space", "Alt+Left"})
+            QVERIFY2(macKeyProblem(keys(good)).isEmpty(), good);
+        for (const char *bad : {"", "A", "Shift+!", "F24", "Print", "Ctrl+Ins", "Ctrl+K, Ctrl+C", "Ctrl+Media Play"})
+            QVERIFY2(!macKeyProblem(keys(bad)).isEmpty(), bad);
+
+        // No two keys share a code, or one of them would take the other's place.
+        QHash<MacHotkeySpec, QString> seen;
+        for (int key = Qt::Key_Space; key <= Qt::Key_Z; ++key) {
+            const QKeySequence sequence(QKeyCombination(Qt::ControlModifier, Qt::Key(key)));
+            const MacHotkeySpec native = toMacHotkey(sequence);
+            if (!native.valid())
+                continue;
+            QVERIFY2(!seen.contains(native), qPrintable(sequence.toString() + QLatin1String(" and ") + seen.value(native)));
+            seen.insert(native, sequence.toString());
+        }
+        QVERIFY(seen.size() >= 36);
+    }
+
+    void macKeyNamesAreTheSignsOnTheKeyboard()
+    {
+        QCOMPARE(macKeyNames(QStringLiteral("Copy\tCtrl+C")), QStringLiteral("Copy\t⌘C"));
+        QCOMPARE(macKeyNames(QStringLiteral("Ctrl+Alt+Shift+V")), QStringLiteral("⌘⌥⇧V"));
+        QCOMPARE(macKeyNames(QStringLiteral("Unfold\tDouble click")), QStringLiteral("Unfold\tDouble click"));
+    }
+
     void hotkeyReportTellsWhatIsReallyRegistered()
     {
         QCOMPARE(hotkeyReport({{QStringLiteral("Capture"), QStringLiteral("Ctrl+1"), {}},

@@ -26,7 +26,7 @@ QString contents(const QString &path)
 QMap<QString, QString> sources()  // path and contents
 {
     QMap<QString, QString> out;
-    QDirIterator it(QStringLiteral(PINDESK_SOURCE_DIR "/src"), {QStringLiteral("*.cpp"), QStringLiteral("*.h")}, QDir::Files,
+    QDirIterator it(QStringLiteral(PINDESK_SOURCE_DIR "/src"), {QStringLiteral("*.cpp"), QStringLiteral("*.mm"), QStringLiteral("*.h")}, QDir::Files,
                     QDirIterator::Subdirectories);
     while (it.hasNext()) {
         const QString path = it.next();

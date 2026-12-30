@@ -1606,6 +1606,222 @@ def scenario_session_restore(t):
     t.check(not os.path.exists(index), "and they are not written back by later changes or by quitting")
 
 
+def crop_frame(t):
+    return t.pins()[0].get("cropFrame")
+
+
+def scenario_crop(t):
+    """Cropping keeps every pixel inside the frame, and what is left does not move, not even for a moment."""
+    import fakeinput
+    import kwinshot
+
+    def crop_on(label, screen, left, scale, index):
+        t.begin_capture()
+        t.input.drag(left + 100, 100, left + 400, 300)
+        pin = t.wait_pins(1)[0]
+        beside = t.start_pattern(alternative=True)
+        x, y = left + pin["x"], pin["y"]
+        t.input.click(x + 150, y + 100)
+        t.input.tap(fakeinput.KEY_T)
+        time.sleep(0.3)
+        t.equal(crop_frame(t), [0, 0, pin["imageWidth"], pin["imageHeight"]], "%s: T starts with all of the picture" % label)
+        t.input.drag(x + 2, y + 2, x + 62, y + 47)
+        t.input.drag(x + 298, y + 198, x + 231, y + 151)
+        time.sleep(0.2)
+        t.input.tap(fakeinput.KEY_RIGHT)
+        t.input.tap(fakeinput.KEY_DOWN, modifiers=(fakeinput.KEY_LEFTSHIFT,))
+        time.sleep(0.3)
+        frame = fx, fy, fw, fh = crop_frame(t)
+        wanted = (60 * scale + 3, 45 * scale + 2, 170 * scale, 105 * scale)
+        t.check(all(abs(a - b) <= 4 for a, b in zip(frame, wanted)), "corners dragged, then arrow keys: %s" % (frame,))
+        t.equal(len(t.pins()), 1, "still the same pin")
+        ox, oy = round(100 * scale), round(100 * scale)  # the captured part in pixels of the screen
+        rect = (ox + fx + 6, oy + fy + 6, fw - 12, fh - 12)
+        t.screen_shows("inside the frame the picture is bright", screen, index, normal, rect=rect, tolerance=4)
+        t.screen_shows("beside it, it is dark", screen, index, lambda c, r, i: [round(v * 95 / 255 + d * 160 / 255) for v, d in
+                       zip(normal(c, r, i), (4, 12, 25))], rect=(ox + 6, oy + fy + 40, fx - 14, fh - 50), tolerance=4)
+
+        # Confirm and look at the screen as often as it can be read. The pointer is over the pin,
+        # so its buttons come up in the corner.
+        buttons = lambda px, py: px > ox + fx + fw - 80 and py < oy + fy + 40  # noqa: E731
+        points = [(rect[0] + rect[2] * i // 12, rect[1] + rect[3] * j // 8) for i in range(13) for j in range(9)]
+        points = [p for p in points if all(6 <= v % 80 <= 74 for v in p) and not buttons(*p)]
+        before = kwinshot.screen(screen)
+        t.input.key(fakeinput.KEY_ENTER, True)
+        jumps, frames, since = [], 0, time.monotonic()
+        while time.monotonic() - since < 0.6:
+            shot = kwinshot.screen(screen)
+            frames += 1
+            off = sum(max(abs(a - b) for a, b in zip(shot.rgb(*p), before.rgb(*p))) > 4 for p in points)
+            if off:
+                jumps.append((round((time.monotonic() - since) * 1000), off))
+        t.input.key(fakeinput.KEY_ENTER, False)
+        t.check(not jumps, "what is left never moves (%d looks at %d places): %s" % (frames, len(points), jumps))
+
+        now = t.pins()[0]
+        t.equal((now["imageWidth"], now["imageHeight"]), (fw, fh), "the picture is what was in the frame")
+        t.check("cropFrame" not in now, "cropping is over")
+        t.check(abs(now["x"] - pin["x"] - fx / scale) <= 0.51 and abs(now["y"] - pin["y"] - fy / scale) <= 0.51,
+                "the window has moved to where the frame was (%d,%d)" % (now["x"], now["y"]))
+        t.screen_shows("the rest of the picture is on the screen where it was", screen, index, normal, rect=rect, tolerance=4,
+                       skip=lambda px, py: buttons(rect[0] + px, rect[1] + py))
+        t.screen_shows("and nothing beside it", screen, index, alt, rect=(ox - 60, oy - 40, fx + 50, 300))
+        width, height, pixel = t.saved(1)
+        t.equal((width, height), (fw, fh), "the saved file has the pixels of the frame")
+        t.pattern("exactly these pixels", pixel, width, height, (ox + fx, oy + fy), index, normal, tolerance=1, step=3)
+        t.stop(beside)
+
+    crop_on("scale 1.0", S0, 0, 1.0, 0)
+
+    # Esc and the right button only end the cropping.
+    pin = t.pins()[0]
+    x, y = pin["x"] + pin["width"] // 2, pin["y"] + pin["height"] // 2
+    t.input.click(x, y)
+    for name, leave in (("Esc", lambda: t.input.tap(fakeinput.KEY_ESC)), ("the right button", lambda: t.input.click(x, y, fakeinput.BTN_RIGHT))):
+        t.input.tap(fakeinput.KEY_T)
+        t.input.tap(fakeinput.KEY_LEFT, modifiers=(fakeinput.KEY_LEFTCTRL, fakeinput.KEY_LEFTSHIFT))
+        time.sleep(0.2)
+        t.equal(crop_frame(t), [0, 0, pin["imageWidth"] - 10, pin["imageHeight"]], "a smaller frame")
+        leave()
+        time.sleep(0.4)
+        t.equal(t.pins(), [pin], "%s leaves the pin as it was" % name)
+        t.check(not any(w["popup"] for w in t.windows()), "and opens no menu")
+
+    # From the menu, the pin has the keyboard at once.
+    t.input.click(x, y, fakeinput.BTN_RIGHT)
+    t.wait(lambda: any(w["popup"] for w in t.windows()), "the menu")
+    for _ in range(6):  # "Original size" is grey and is passed over
+        t.input.tap(fakeinput.KEY_DOWN)
+    t.input.tap(fakeinput.KEY_ENTER)
+    t.wait(lambda: crop_frame(t), "the entry for cropping", 3)
+    time.sleep(0.3)
+    t.input.tap(fakeinput.KEY_LEFT, modifiers=(fakeinput.KEY_LEFTCTRL, fakeinput.KEY_LEFTSHIFT))
+    t.input.tap(fakeinput.KEY_ENTER)
+    time.sleep(0.4)
+    now = t.pins()[0]
+    t.equal((now["imageWidth"], now["imageHeight"]), (pin["imageWidth"] - 10, pin["imageHeight"]), "cropped with the keys alone")
+    t.equal((now["x"], now["y"]), (pin["x"], pin["y"]), "its corner stays")
+    t.cli("close", "all")
+    t.wait_pins(0)
+
+    crop_on("scale 1.5", S1, S1_X, 1.5, 1)
+    t.cli("close", "all")
+    t.wait_pins(0)
+    t.layout("output.2.scale.1.475")
+    try:
+        crop_on("scale 1.475", S1, S1_X, 1.475, 1)
+    finally:
+        t.layout("output.2.scale.1.5")
+
+
+def scenario_turn(t):
+    """A strip in the corner of a screen is turned: all of it stays on the screen, and it is drawn and saved as turned."""
+    import fakeinput
+    import kwinshot
+    t.begin_capture()
+    t.input.drag(S1_X + 440, 480, S1_X + 840, 520)
+    pin = t.wait_pins(1)[0]
+    t.equal((pin["x"], pin["y"], pin["imageWidth"], pin["imageHeight"]), (440, 480, 600, 60), "a long strip in the corner")
+    beside = t.start_pattern(alternative=True)
+    t.input.click(S1_X + 640, 500)
+
+    def shows(label, place):
+        """Pixel (x, y) of the strip must be at place(x, y) in the picture, on the screen and in the file."""
+        now = t.pins()[0]
+        shot = kwinshot.screen(S1)
+        px, py = round(now["x"] * 1.5), round(now["y"] * 1.5)
+        width, height, pixel = t.saved(1)
+        t.equal((width, height), (now["imageWidth"], now["imageHeight"]), "%s: size of the file" % label)
+
+        def skip(x, y):
+            """The line around the pin, and its buttons, as the pointer may be over it."""
+            x, y = place(x, y)
+            return not (3 <= x < width - 3 and 3 <= y < height - 3) or (x > width - 80 and y < 40)
+        t.pattern("%s, on the screen" % label, lambda x, y: shot.rgb(px + place(x, y)[0], py + place(x, y)[1]), 600, 60, (660, 720), 1,
+                  normal, skip=skip)
+        t.pattern("%s, in the file" % label, lambda x, y: pixel(*place(x, y)), 600, 60, (660, 720), 1, normal, tolerance=1, step=3)
+        return now
+
+    t.input.tap(fakeinput.KEY_R)
+    time.sleep(0.5)
+    now = shows("turned clockwise", lambda x, y: (59 - y, x))
+    t.equal((now["width"], now["height"], now["rotation"], now["mirrored"]), (40, 400, 90, False), "now it is a high one")
+    t.check(0 <= now["x"] and now["x"] + 40 <= 853 and 0 <= now["y"] and now["y"] + 400 <= 533,
+            "all of it is on the screen (%d,%d)" % (now["x"], now["y"]))
+    t.screen_shows("and nothing is left where it was", S1, 1, alt, rect=(645, 700, 240, 95))
+    t.input.click(S1_X + now["x"] + 20, now["y"] + 300)
+    t.input.tap(fakeinput.KEY_H, modifiers=(fakeinput.KEY_LEFTALT,))
+    time.sleep(0.4)
+    shows("and flipped", lambda x, y: (y, x))
+    t.input.tap(fakeinput.KEY_V, modifiers=(fakeinput.KEY_LEFTALT,))
+    time.sleep(0.4)
+    now = shows("both ways", lambda x, y: (y, 599 - x))
+    t.equal((now["rotation"], now["mirrored"]), (270, False), "which is a turn to the left")
+    t.input.tap(fakeinput.KEY_R)
+    time.sleep(0.4)
+    now = shows("turned back", lambda x, y: (x, y))
+    t.equal((now["width"], now["height"], now["rotation"], now["mirrored"]), (400, 40, 0, False), "the strip as it was")
+    t.check(now["x"] >= 0 and now["x"] + 400 <= 854 and now["y"] + 40 <= 534, "still on the screen (%d,%d)" % (now["x"], now["y"]))
+    t.stop(beside)
+
+
+def scenario_crop_session(t):
+    """A cropped and turned pin is the same after folding, closing and a restart of the program."""
+    import fakeinput
+    t.begin_capture()
+    t.input.drag(S1_X + 100, 100, S1_X + 500, 400)
+    t.wait_pins(1)
+    t.input.click(S1_X + 300, 250)
+    t.input.tap(fakeinput.KEY_T)
+    t.input.drag(S1_X + 102, 102, S1_X + 142, 132)
+    t.input.tap(fakeinput.KEY_ENTER)
+    time.sleep(0.4)
+    t.input.tap(fakeinput.KEY_R)
+    t.input.tap(fakeinput.KEY_H, modifiers=(fakeinput.KEY_LEFTALT,))
+    time.sleep(0.4)
+    keys = ("screen", "x", "y", "width", "height", "imageWidth", "imageHeight", "crop", "rotation", "mirrored", "compact")
+    looks = lambda pin: {k: pin.get(k) for k in keys}  # noqa: E731
+    open_pin = t.pins()[0]
+    cx, cy, cw, ch = open_pin["crop"]
+    t.check(abs(cx - 60) <= 4 and abs(cy - 45) <= 4 and (cx + cw, cy + ch) == (600, 450), "the crop in the image: %s" % open_pin["crop"])
+    t.equal((open_pin["imageWidth"], open_pin["imageHeight"], open_pin["rotation"], open_pin["mirrored"]), (ch, cw, 270, True), "turned")
+
+    def file_is_right(label):
+        width, height, pixel = t.saved(1)
+        t.equal((width, height), (ch, cw), "%s: size of the file" % label)
+        t.pattern(label, lambda x, y: pixel(y, x), cw, ch, (150 + cx, 150 + cy), 1, normal, tolerance=1, step=3)
+    file_is_right("cropped, turned and flipped")
+
+    t.input.click(S1_X + open_pin["x"] + 100, open_pin["y"] + 200, count=2)
+    time.sleep(0.5)
+    folded = t.pins()[0]
+    t.check(folded["compact"], "folded")
+    t.cli("close", "1")
+    t.wait_pins(0)
+    t.cli("undo-close")
+    t.equal(looks(t.wait_pins(1)[0]), looks(folded), "closed and brought back")
+    t.stop_app()
+    t.start_app()
+    t.equal(looks(t.wait_pins(1)[0]), looks(folded), "after a restart")
+    file_is_right("the restored pin")
+    t.input.click(S1_X + folded["x"] + 80, folded["y"] + 40, count=2)
+    time.sleep(0.5)
+    t.equal(looks(t.pins()[0]), looks(open_pin), "unfolded where it was")
+
+    # The cropped part is still there.
+    t.input.click(S1_X + open_pin["x"] + 100, open_pin["y"] + 200, fakeinput.BTN_RIGHT)
+    t.wait(lambda: any(w["popup"] for w in t.windows()), "the menu")
+    for _ in range(10):
+        t.input.tap(fakeinput.KEY_DOWN)
+    t.input.tap(fakeinput.KEY_ENTER)
+    t.wait(lambda: t.pins()[0]["imageWidth"] == 600, "the entry that restores the picture", 3)
+    now = t.pins()[0]
+    t.equal((now["imageWidth"], now["imageHeight"], now["rotation"], now["mirrored"], now["crop"]),
+            (600, 450, 0, False, [0, 0, 600, 450]), "all is back")
+    width, height, pixel = t.saved(1)
+    t.pattern("the whole original picture", pixel, width, height, (150, 150), 1, normal, tolerance=1, step=3)
+
+
 def scenario_files(t):
     t.begin_capture()
     t.input.drag(200, 150, 500, 350)
@@ -2152,6 +2368,9 @@ NORMAL_SET = [
     ("entry-noticed-late", scenario_entry_noticed_late, PORTAL, "slow", None),
     ("portal-restarted", scenario_portal_restarted, PORTAL, "workspace", None),
     ("session-restore", scenario_session_restore, None, None, "[session]\nrestore=true\n"),
+    ("crop", scenario_crop, None, None, None),
+    ("turn", scenario_turn, None, None, None),
+    ("crop-session", scenario_crop_session, None, None, "[session]\nrestore=true\n"),
     ("files", scenario_files, None, None, None),
     ("shortcuts", scenario_shortcuts, None, None, None),
     ("shortcuts-configured", scenario_shortcuts_configured, None, None,

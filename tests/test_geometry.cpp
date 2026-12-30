@@ -179,6 +179,19 @@ private slots:
         QCOMPARE(makeRoom(window, QRect(), pin), window.topLeft());
     }
 
+    void keepOnScreenShowsAllOfIt()
+    {
+        const QSize screen(1280, 800);
+        QCOMPARE(keepOnScreen(QPoint(100, 100), QSize(200, 300), screen), QPoint(100, 100));
+        QCOMPARE(keepOnScreen(QPoint(-50, 700), QSize(200, 300), screen), QPoint(0, 500));
+        QCOMPARE(keepOnScreen(QPoint(1200, -10), QSize(200, 300), screen), QPoint(1080, 0));
+        // Higher than the screen: no part of the screen is wasted, and it can be anywhere between.
+        QCOMPARE(keepOnScreen(QPoint(10, 50), QSize(200, 1000), screen), QPoint(10, 0));
+        QCOMPARE(keepOnScreen(QPoint(10, -120), QSize(200, 1000), screen), QPoint(10, -120));
+        QCOMPARE(keepOnScreen(QPoint(10, -900), QSize(200, 1000), screen), QPoint(10, -200));
+        QCOMPARE(keepOnScreen(QPoint(-5, -6), QSize(200, 300), QSize()), QPoint(-5, -6));
+    }
+
     void carryOverKeepsAPinReachable()
     {
         const QSize pin(240, 160);

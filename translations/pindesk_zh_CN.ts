@@ -20,7 +20,7 @@
   manage                     open the management window
   cancel                     cancel the capture in progress
   list [--json]              list the pins and the current state
-  save &lt;number|id&gt; &lt;file&gt;    save the original image of a pin (the extension decides the format)
+  save &lt;number|id&gt; &lt;file&gt;    save a pin in its original pixels (the extension decides the format)
   close &lt;number|id|all&gt;      close pins
   doctor [--json]            report the capture method, the kind of pin windows and the monitors
   clear-session              delete the session saved by this program (exported files stay)
@@ -52,7 +52,7 @@ Exit codes: 0 success, 1 failure, 2 wrong usage, 3 the background process is not
   manage                     打开贴图管理窗口
   cancel                     取消正在进行的截图
   list [--json]              列出贴图和当前状态
-  save &lt;序号|标识&gt; &lt;文件&gt;     把一张贴图的原图存成文件（格式看扩展名）
+  save &lt;序号|标识&gt; &lt;文件&gt;     把一张贴图按原始像素存成文件（格式看扩展名）
   close &lt;序号|标识|all&gt;       关闭贴图
   doctor [--json]            报告实际使用的取图方式、贴图窗口方式和各显示器
   clear-session              删除本程序保存的会话（不动导出的文件）
@@ -1009,12 +1009,12 @@ The desktop can now recognise this program by the entry and register its global 
         <translation>会话总线上没有 KWin，无法使用 KWin 取图</translation>
     </message>
     <message>
-        <source>Starting at login is only implemented on Linux and Windows so far</source>
-        <translation>登录时自动启动目前只在 Linux 和 Windows 上实现</translation>
+        <source>Starting at login is not implemented on this system</source>
+        <translation>这个系统上还没有实现登录时自动启动</translation>
     </message>
     <message>
-        <source>A launcher entry can only be installed on Linux and Windows</source>
-        <translation>只有 Linux 和 Windows 上能安装启动器条目</translation>
+        <source>A launcher entry cannot be installed on this system</source>
+        <translation>这个系统上不能安装启动器条目</translation>
     </message>
     <message>
         <source>Bind commands in the desktop's shortcut settings (this program takes no global keys itself)</source>
@@ -1287,6 +1287,26 @@ It starts %2</source>
         <translation>收起到这一处	双击</translation>
     </message>
     <message>
+        <source>Crop…	T</source>
+        <translation>裁剪…	T</translation>
+    </message>
+    <message>
+        <source>Turn clockwise	R</source>
+        <translation>顺时针旋转 90°	R</translation>
+    </message>
+    <message>
+        <source>Flip horizontally	Alt+H</source>
+        <translation>水平翻转	Alt+H</translation>
+    </message>
+    <message>
+        <source>Flip vertically	Alt+V</source>
+        <translation>垂直翻转	Alt+V</translation>
+    </message>
+    <message>
+        <source>Restore the whole original picture</source>
+        <translation>恢复原图</translation>
+    </message>
+    <message>
         <source>Original size	Ctrl+0</source>
         <translation>还原大小	Ctrl+0</translation>
     </message>
@@ -1345,6 +1365,58 @@ It starts %2</source>
     <message>
         <source>Manage pins</source>
         <translation>管理贴图</translation>
+    </message>
+    <message>
+        <source>%1 could not be registered (error code %2)</source>
+        <translation>%1 没能注册（错误码 %2）</translation>
+    </message>
+    <message>
+        <source>%1 itself stays; move it to the Trash if you do not need it any more</source>
+        <translation>%1 本身没有删除；不再需要的话，把它移到废纸篓</translation>
+    </message>
+    <message>
+        <source>%1 needs ⌘, ⌥ or ⌃; otherwise it would stop working in other programs</source>
+        <translation>%1 需要加上 ⌘、⌥ 或 ⌃，否则它在别的程序里就不能用了</translation>
+    </message>
+    <message>
+        <source>Leave a field empty for no hotkey. Changes take effect when saved.</source>
+        <translation>留空表示不设热键。保存后立即生效。</translation>
+    </message>
+    <message>
+        <source>Move PinDesk.app to the Applications folder first and run this again from there (now it is in %1)</source>
+        <translation>请先把 PinDesk.app 移到“应用程序”文件夹，再从那里运行一次（现在它在 %1）</translation>
+    </message>
+    <message>
+        <source>No global hotkeys (set them under “Options → Global hotkeys…” in the tray menu)</source>
+        <translation>没有全局热键（在托盘菜单“选项 → 全局热键…”里设置）</translation>
+    </message>
+    <message>
+        <source>Open System Settings</source>
+        <translation>打开系统设置</translation>
+    </message>
+    <message>
+        <source>The program is %1</source>
+        <translation>程序在 %1</translation>
+    </message>
+    <message>
+        <source>This program has to be started from PinDesk.app</source>
+        <translation>这个程序必须从 PinDesk.app 启动</translation>
+    </message>
+    <message>
+        <source>macOS does not allow PinDesk to record the screen yet, so there is nothing to select from.
+
+Switch PinDesk on under Privacy &amp; Security → Screen &amp; System Audio Recording, then quit PinDesk from its menu and start it again.</source>
+        <translation>macOS 还没有允许 PinDesk 录制屏幕，所以没有画面可以框选。
+
+请在“隐私与安全性 → 录屏与系统录音”里打开 PinDesk，然后从它的菜单退出，再重新启动。</translation>
+    </message>
+    <message>
+        <source>ScreenCaptureKit, screen by screen</source>
+        <translation>ScreenCaptureKit 逐屏取图</translation>
+    </message>
+    <message>
+        <source>macOS does not allow PinDesk to record the screen yet. Switch it on under System Settings → Privacy &amp; Security → Screen &amp; System Audio Recording, then quit PinDesk and start it again</source>
+        <translation>macOS 还没有允许 PinDesk 录制屏幕。请在“系统设置 → 隐私与安全性 → 录屏与系统录音”里打开它，然后退出 PinDesk 再重新启动</translation>
     </message>
 </context>
 </TS>

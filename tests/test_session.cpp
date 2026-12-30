@@ -480,6 +480,104 @@ private slots:
         QVERIFY(!loaded.warnings.first().contains(QLatin1String("anchorX")));
     }
 
+    void cropAndOrientationComeBack()
+    {
+        QTemporaryDir dir;
+        PinState a = pin(Qt::red);
+        a.image.setPixelColor(5, 10, Qt::blue);
+        a.crop = QRect(5, 10, 20, 12);
+        a.orientation = {270, true};
+        const PinState b = pin(Qt::blue);
+        savedSession(dir, {a, b});
+        // The file on the disk is the whole image, so everything can be restored later.
+        QCOMPARE(QImage(imageOf(dir, a)).size(), QSize(40, 30));
+        // A pin nobody has touched has the same record as before.
+        const QJsonArray records = QJsonDocument::fromJson(bytesOf(indexOf(dir))).object().value(QStringLiteral("pins")).toArray();
+        for (const char *name : {"cropX", "cropY", "cropWidth", "cropHeight", "rotation", "mirrored"}) {
+            QVERIFY2(records.at(0).toObject().contains(QLatin1String(name)), name);
+            QVERIFY2(!records.at(1).toObject().contains(QLatin1String(name)), name);
+        }
+
+        SessionStore store(dir.path());
+        const SessionStore::LoadResult loaded = store.load();
+        QVERIFY(loaded.warnings.isEmpty());
+        const PinState &s = loaded.snapshot.pins.at(0);
+        QCOMPARE(s.crop, a.crop);
+        QVERIFY(s.orientation == a.orientation);
+        QCOMPARE(s.image.size(), QSize(40, 30));
+        QCOMPARE(s.picture(), a.picture());
+        QCOMPARE(s.fullSize(), a.fullSize());
+        QVERIFY(!loaded.snapshot.pins.at(1).isRearranged());
+    }
+
+    void aSessionOfAnOlderVersionIsRead()
+    {
+        // As version 0.3.0 wrote it.
+        QTemporaryDir dir;
+        const PinState a = pin(Qt::red);
+        savedSession(dir, {a});
+        const QByteArray id = a.id.toString(QUuid::WithoutBraces).toLatin1();
+        overwrite(indexOf(dir), R"({"app": "pindesk", "version": 1, "hidden": [], "pins": [{"id": ")" + id + R"(", "image": "images/)" + id
+                      + R"(.png", "anchorX": 3, "anchorY": 4, "baseHeight": 20, "baseWidth": 26.5, "compact": true, "hasPos": true,
+                      "nx": 0.1, "ny": 0.1, "opacity": 0.85, "order": 0, "screen": "DP-1", "screenHeight": 1465, "screenWidth": 2604,
+                      "x": 11, "y": 12, "zoom": 1.1}]})");
+        SessionStore store(dir.path());
+        const SessionStore::LoadResult loaded = store.load();
+        QVERIFY2(loaded.warnings.isEmpty(), qPrintable(loaded.warnings.join(QLatin1Char('\n'))));
+        QCOMPARE(loaded.snapshot.pins.size(), 1);
+        const PinState &s = loaded.snapshot.pins.first();
+        QVERIFY(!s.isRearranged());
+        QCOMPARE(s.baseSize, QSizeF(26.5, 20));
+        QCOMPARE(s.compactAnchorPx, QPointF(3, 4));
+        QCOMPARE(s.pos, QPoint(11, 12));
+    }
+
+    void aBadCropShowsTheWholeImage_data()
+    {
+        QTest::addColumn<QJsonObject>("fields");
+        QTest::addColumn<QString>("bad");
+        const auto crop = [](const QJsonValue &x, const QJsonValue &y, const QJsonValue &w, const QJsonValue &h) {
+            return QJsonObject{{QStringLiteral("cropX"), x}, {QStringLiteral("cropY"), y}, {QStringLiteral("cropWidth"), w}, {QStringLiteral("cropHeight"), h}};
+        };
+        const QString name = QStringLiteral("crop");
+        QTest::newRow("too wide") << crop(30, 0, 11, 5) << name;
+        QTest::newRow("too high") << crop(0, 29, 5, 2) << name;
+        QTest::newRow("negative") << crop(-1, 0, 5, 5) << name;
+        QTest::newRow("empty") << crop(3, 3, 0, 5) << name;
+        QTest::newRow("huge") << crop(5, 5, 2147483647, 2147483647) << name;
+        QTest::newRow("beyond an integer") << crop(1e300, 0, 5, 5) << name;
+        QTest::newRow("a fraction") << crop(1.5, 0, 5, 5) << name;
+        QTest::newRow("not a number") << crop(QStringLiteral("1"), 0, 5, 5) << name;
+        QTest::newRow("incomplete") << QJsonObject{{QStringLiteral("cropX"), 1}} << name;
+        QTest::newRow("angle") << QJsonObject{{QStringLiteral("rotation"), 45}} << QStringLiteral("rotation");
+        QTest::newRow("negative angle") << QJsonObject{{QStringLiteral("rotation"), -90}} << QStringLiteral("rotation");
+        QTest::newRow("angle in words") << QJsonObject{{QStringLiteral("rotation"), QStringLiteral("90")}} << QStringLiteral("rotation");
+        QTest::newRow("mirrored") << QJsonObject{{QStringLiteral("mirrored"), 1}} << QStringLiteral("mirrored");
+        QTest::newRow("all of it") << crop(0, 0, 40, 30) << QString();
+    }
+
+    void aBadCropShowsTheWholeImage()
+    {
+        QFETCH(QJsonObject, fields);
+        QFETCH(QString, bad);
+        QTemporaryDir dir;
+        savedSession(dir, {pin(Qt::red)});
+        QJsonObject root = QJsonDocument::fromJson(bytesOf(indexOf(dir))).object();
+        QJsonObject record = root.value(QStringLiteral("pins")).toArray().at(0).toObject();
+        for (auto it = fields.constBegin(); it != fields.constEnd(); ++it)
+            record.insert(it.key(), it.value());
+        root.insert(QStringLiteral("pins"), QJsonArray{record});
+        overwrite(indexOf(dir), QJsonDocument(root).toJson());
+
+        SessionStore store(dir.path());
+        const SessionStore::LoadResult loaded = store.load();
+        QCOMPARE(loaded.snapshot.pins.size(), 1);
+        QVERIFY(!loaded.snapshot.pins.first().isRearranged());
+        QCOMPARE(loaded.warnings.size(), bad.isEmpty() ? 0 : 1);
+        if (!bad.isEmpty())
+            QVERIFY2(loaded.warnings.first().contains(bad), qPrintable(loaded.warnings.first()));
+    }
+
     void clearLeavesFilesWithSimilarNames()
     {
         QTemporaryDir dir;

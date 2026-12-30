@@ -4,7 +4,9 @@
 
 #include "core/geometry.h"
 #include "core/i18n.h"
+#include "core/shortcut_spec.h"
 #include "platform/window_backend.h"
+#include "ui/frame_edit.h"
 
 #include <QCloseEvent>
 #include <QLineF>
@@ -15,13 +17,10 @@
 #include <QScreen>
 
 #include <algorithm>
-#include <cmath>
 
 namespace pd {
 
 namespace {
-constexpr double kDragThreshold = 3.0;  // logical units: below this a press is a click, not a selection
-constexpr double kEdgeZone = 6.0;
 constexpr double kLoupeSize = 112.0;
 constexpr double kLoupeGap = 18.0;
 constexpr double kLoupeLabel = 22.0;
@@ -56,12 +55,7 @@ QRectF SelectionOverlay::viewRect() const
 
 QPoint SelectionOverlay::toPixel(const QPointF &pos) const
 {
-    const QRectF view = viewRect();
-    const QSize size = m_frame.image.size();
-    if (view.isEmpty() || size.isEmpty())
-        return {};
-    return QPoint(mapEdge(pos.x(), view.left(), view.width(), size.width()),
-                  mapEdge(pos.y(), view.top(), view.height(), size.height()));
+    return frame::pixelAt(pos, viewRect(), m_frame.image.size());
 }
 
 QRectF SelectionOverlay::selectionView() const
@@ -80,28 +74,8 @@ void SelectionOverlay::setState(State state)
 void SelectionOverlay::clearSelection()
 {
     m_sel = QRect();
-    m_edges = None;
+    m_edges = frame::None;
     setState(State::Idle);
-}
-
-int SelectionOverlay::hitTest(const QPointF &pos) const
-{
-    const QRectF sel = selectionView();
-    if (sel.isEmpty())
-        return None;
-    const QRectF outer = sel.adjusted(-kEdgeZone, -kEdgeZone, kEdgeZone, kEdgeZone);
-    if (!outer.contains(pos))
-        return None;
-    int edges = None;
-    if (std::abs(pos.x() - sel.left()) <= kEdgeZone)
-        edges |= Left;
-    else if (std::abs(pos.x() - sel.right()) <= kEdgeZone)
-        edges |= Right;
-    if (std::abs(pos.y() - sel.top()) <= kEdgeZone)
-        edges |= Top;
-    else if (std::abs(pos.y() - sel.bottom()) <= kEdgeZone)
-        edges |= Bottom;
-    return edges == None ? Inside : edges;
 }
 
 void SelectionOverlay::updateCursor(const QPointF &pos)
@@ -116,19 +90,7 @@ void SelectionOverlay::updateCursor(const QPointF &pos)
             return;
         }
     }
-    const int hit = hitTest(pos);
-    if (hit == Inside)
-        setCursor(Qt::SizeAllCursor);
-    else if (hit == (Left | Top) || hit == (Right | Bottom))
-        setCursor(Qt::SizeFDiagCursor);
-    else if (hit == (Right | Top) || hit == (Left | Bottom))
-        setCursor(Qt::SizeBDiagCursor);
-    else if (hit & (Left | Right))
-        setCursor(Qt::SizeHorCursor);
-    else if (hit & (Top | Bottom))
-        setCursor(Qt::SizeVerCursor);
-    else
-        setCursor(Qt::CrossCursor);
+    setCursor(frame::cursorFor(frame::edgesAt(pos, selectionView())));
 }
 
 QList<SelectionOverlay::Chip> SelectionOverlay::toolbar() const
@@ -140,7 +102,7 @@ QList<SelectionOverlay::Chip> SelectionOverlay::toolbar() const
     QFont f = font();
     f.setPixelSize(13);
     const QFontMetricsF fm(f);
-    const QString texts[] = {i18n("Pin  Enter"), i18n("Copy  Ctrl+C"), i18n("Cancel  Esc")};
+    const QString texts[] = {i18n("Pin  Enter"), keyNames(i18n("Copy  Ctrl+C")), i18n("Cancel  Esc")};
     constexpr double h = 28, pad = 12, gap = 6;
     double total = 0;
     QList<double> widths;
@@ -206,38 +168,6 @@ void SelectionOverlay::refresh()
     m_lastDecor = now;
 }
 
-void SelectionOverlay::clampSelection()
-{
-    const QRect bounds(QPoint(0, 0), m_frame.image.size());
-    if (m_sel.width() > bounds.width())
-        m_sel.setWidth(bounds.width());
-    if (m_sel.height() > bounds.height())
-        m_sel.setHeight(bounds.height());
-    if (m_sel.left() < 0)
-        m_sel.moveLeft(0);
-    if (m_sel.top() < 0)
-        m_sel.moveTop(0);
-    if (m_sel.left() + m_sel.width() > bounds.width())
-        m_sel.moveLeft(bounds.width() - m_sel.width());
-    if (m_sel.top() + m_sel.height() > bounds.height())
-        m_sel.moveTop(bounds.height() - m_sel.height());
-}
-
-void SelectionOverlay::nudge(int dx, int dy, bool resize)
-{
-    if (m_sel.isEmpty())
-        return;
-    if (resize) {
-        const QSize image = m_frame.image.size();
-        m_sel.setWidth(std::clamp(m_sel.width() + dx, 1, image.width() - m_sel.left()));
-        m_sel.setHeight(std::clamp(m_sel.height() + dy, 1, image.height() - m_sel.top()));
-    } else {
-        m_sel.translate(dx, dy);
-        clampSelection();
-    }
-    refresh();
-}
-
 void SelectionOverlay::handleKey(int key, Qt::KeyboardModifiers modifiers)
 {
     if (key == Qt::Key_Escape) {
@@ -246,13 +176,11 @@ void SelectionOverlay::handleKey(int key, Qt::KeyboardModifiers modifiers)
     }
     if (m_state != State::Adjust || m_sel.isEmpty())
         return;
-    const int step = (modifiers & Qt::ControlModifier) ? 10 : 1;  // image pixels
-    const bool resize = modifiers & Qt::ShiftModifier;
+    if (frame::nudge(&m_sel, key, modifiers, m_frame.image.size())) {
+        refresh();
+        return;
+    }
     switch (key) {
-    case Qt::Key_Left: nudge(-step, 0, resize); break;
-    case Qt::Key_Right: nudge(step, 0, resize); break;
-    case Qt::Key_Up: nudge(0, -step, resize); break;
-    case Qt::Key_Down: nudge(0, step, resize); break;
     case Qt::Key_Return:
     case Qt::Key_Enter:
         emit committed(m_sel, false);
@@ -308,12 +236,12 @@ void SelectionOverlay::mousePressEvent(QMouseEvent *event)
                 emit cancelRequested();
             return;
         }
-        const int hit = hitTest(pos);
-        if (hit != None) {
+        const int hit = frame::edgesAt(pos, selectionView());
+        if (hit != frame::None) {
             m_anchor = pos;
             m_selAtPress = m_sel;
             m_edges = hit;
-            setState(hit == Inside ? State::Moving : State::Resizing);
+            setState(hit == frame::Inside ? State::Moving : State::Resizing);
             return;
         }
     }
@@ -321,7 +249,7 @@ void SelectionOverlay::mousePressEvent(QMouseEvent *event)
     emit selectionStarted();
     m_anchor = pos;
     m_sel = QRect();
-    m_edges = None;
+    m_edges = frame::None;
     setState(State::Pressed);
 }
 
@@ -334,7 +262,7 @@ void SelectionOverlay::mouseMoveEvent(QMouseEvent *event)
 
     switch (m_state) {
     case State::Pressed:
-        if (QLineF(m_anchor, pos).length() < kDragThreshold)
+        if (QLineF(m_anchor, pos).length() < frame::kDragThreshold)
             break;
         m_state = State::Dragging;
         [[fallthrough]];
@@ -344,32 +272,12 @@ void SelectionOverlay::mouseMoveEvent(QMouseEvent *event)
     case State::Moving: {
         const QPoint from = toPixel(m_anchor);
         const QPoint to = toPixel(pos);
-        m_sel = m_selAtPress.translated(to - from);
-        clampSelection();
+        m_sel = frame::clamped(m_selAtPress.translated(to - from), image);
         break;
     }
-    case State::Resizing: {
-        const QPoint p = toPixel(pos);
-        int left = m_selAtPress.left();
-        int right = m_selAtPress.left() + m_selAtPress.width();
-        int top = m_selAtPress.top();
-        int bottom = m_selAtPress.top() + m_selAtPress.height();
-        if (m_edges & Left)
-            left = p.x();
-        if (m_edges & Right)
-            right = p.x();
-        if (m_edges & Top)
-            top = p.y();
-        if (m_edges & Bottom)
-            bottom = p.y();
-        if (left > right)
-            std::swap(left, right);
-        if (top > bottom)
-            std::swap(top, bottom);
-        m_sel = QRect(left, top, std::max(1, right - left), std::max(1, bottom - top));
-        clampSelection();
+    case State::Resizing:
+        m_sel = frame::resized(m_selAtPress, m_edges, toPixel(pos), image);
         break;
-    }
     case State::Idle:
     case State::Adjust:
         updateCursor(pos);
@@ -412,7 +320,7 @@ void SelectionOverlay::mouseReleaseEvent(QMouseEvent *event)
 
 void SelectionOverlay::mouseDoubleClickEvent(QMouseEvent *event)
 {
-    if (event->button() == Qt::LeftButton && !m_sel.isEmpty() && hitTest(event->position()) == Inside) {
+    if (event->button() == Qt::LeftButton && !m_sel.isEmpty() && frame::edgesAt(event->position(), selectionView()) == frame::Inside) {
         m_state = State::Adjust;
         emit committed(m_sel, false);
     }
@@ -481,28 +389,8 @@ void SelectionOverlay::paintEvent(QPaintEvent *event)
     p.setFont(f);
 
     if (!sel.isEmpty()) {
-        p.setPen(QPen(kAccent, 1));
-        p.setBrush(Qt::NoBrush);
-        p.drawRect(sel);
-        if (m_state == State::Adjust || m_state == State::Moving || m_state == State::Resizing) {
-            p.setBrush(Qt::white);
-            const double hs = 3;
-            const double xs[] = {sel.left(), sel.center().x(), sel.right()};
-            const double ys[] = {sel.top(), sel.center().y(), sel.bottom()};
-            for (int i = 0; i < 3; ++i) {
-                for (int j = 0; j < 3; ++j) {
-                    if (i == 1 && j == 1)
-                        continue;
-                    p.drawRect(QRectF(xs[i] - hs, ys[j] - hs, hs * 2, hs * 2));
-                }
-            }
-        }
-        const QRectF label = labelRect(sel);
-        p.setPen(Qt::NoPen);
-        p.setBrush(kChipBg);
-        p.drawRoundedRect(label, 4, 4);
-        p.setPen(Qt::white);
-        p.drawText(label, Qt::AlignCenter, i18n("%1 × %2 pixels").arg(m_sel.width()).arg(m_sel.height()));
+        frame::paint(p, sel, m_state == State::Adjust || m_state == State::Moving || m_state == State::Resizing);
+        frame::paintSize(p, labelRect(sel), m_sel.size());
     }
 
     p.setRenderHint(QPainter::Antialiasing, true);

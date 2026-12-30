@@ -6,6 +6,23 @@
 
 namespace pd {
 
+QImage PinState::picture() const
+{
+    if (!isRearranged() || image.isNull())
+        return image;
+    if (m_made.of != image.cacheKey() || m_made.part != part() || m_made.orientation != orientation)
+        m_made = {arranged(image, part(), orientation), image.cacheKey(), part(), orientation};
+    return m_made.picture;
+}
+
+QSizeF PinState::sizeAt(double atZoom) const
+{
+    QSizeF size = baseSize;
+    if (!crop.isEmpty())
+        size = QSizeF(size.width() * crop.width() / image.width(), size.height() * crop.height() / image.height());
+    return (orientation.swapsAxes() ? size.transposed() : size) * atZoom;
+}
+
 PinManager::PinManager(QObject *parent) : QObject(parent) {}
 
 QUuid PinManager::add(PinState state)
@@ -29,6 +46,7 @@ bool PinManager::close(const QUuid &id, bool recycle)
         return false;
     if (recycle) {
         m_closed.append(it.value());
+        m_closed.last().forgetPicture();  // the memory limit counts the images only
         trimClosed();
     }
     m_pins.erase(it);
@@ -56,8 +74,12 @@ bool PinManager::modify(const QUuid &id, const std::function<void(PinState &)> &
     auto it = m_pins.find(id);
     if (it == m_pins.end())
         return false;
+    const QRect part = it->part();
+    const Orientation orientation = it->orientation;
     change(it.value());
     it.value().id = id;  // the id is not editable
+    if (it->part() != part || it->orientation != orientation)
+        emit pictureChanged(id);
     emit changed(id);
     return true;
 }

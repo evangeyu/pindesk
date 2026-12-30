@@ -161,6 +161,11 @@ void setIdentity()
     QCoreApplication::setOrganizationName(QStringLiteral("pindesk"));
     QCoreApplication::setApplicationName(QStringLiteral("pindesk"));
     QCoreApplication::setApplicationVersion(QStringLiteral(PINDESK_VERSION));
+#ifdef Q_OS_MACOS
+    // ~/.config/pindesk/pindesk.ini. The system's own preferences live on in a service after their
+    // file was deleted, so that uninstalling could not remove them.
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+#endif
 }
 
 QJsonObject doctorOfMainProcess(const QString &cwd, int timeoutMs)
@@ -188,6 +193,8 @@ bool startDaemonDetached(QString *error)
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return true;
+#elif defined(Q_OS_MACOS)
+    return pd::platform::startThroughDesktop(error);
 #else
     QProcess daemon;
     daemon.setProgram(QCoreApplication::applicationFilePath());
@@ -204,6 +211,32 @@ bool startDaemonDetached(QString *error)
 #endif
 }
 
+// The main process is started by the desktop and carries out the command, see startedOutsideDesktop().
+int runThroughDesktop(const pd::Command &command, const QStringList &arguments, const QString &cwd)
+{
+    QString error;
+    if (!startDaemonDetached(&error)) {
+        errLine(pd::i18n("Cannot start the background process: %1").arg(error));
+        return 1;
+    }
+    // `background` would only be told that it is running already.
+    const QStringList request = command.kind == pd::Command::Kind::Background ? QStringList{QStringLiteral("list")} : arguments;
+    QElapsedTimer waited;
+    waited.start();
+    while (waited.elapsed() < 15000) {
+        const pd::ipc::Reply reply = pd::ipc::send(request, cwd, 5000);
+        if (reply.delivered) {
+            if (command.kind == pd::Command::Kind::Background)
+                return 0;
+            print(reply);
+            return reply.code;
+        }
+        QThread::msleep(100);
+    }
+    errLine(pd::i18n("The background process does not answer; run pindesk directly to see why"));
+    return 1;
+}
+
 // Launcher entry, start at login, and a running main process: everything in one go.
 int runInstall(const pd::Command &command, const QString &cwd)
 {
@@ -212,7 +245,11 @@ int runInstall(const pd::Command &command, const QString &cwd)
         errLine(message);
         return 1;
     }
+#ifdef Q_OS_MACOS
+    outLine(message);
+#else
     outLine(pd::i18n("Launcher entry installed: %1").arg(QDir::toNativeSeparators(pd::platform::desktopEntryPath())));
+#endif
 
     int code = 0;
     if (command.noAutostart) {
@@ -449,6 +486,10 @@ int main(int argc, char **argv)
         if (!command.canStartMainProcess() && !standalone) {
             errLine(pd::i18n("pindesk is not running"));
             return 3;
+        }
+        if (!standalone && pd::platform::startedOutsideDesktop()) {
+            lock.unlock();
+            return runThroughDesktop(command, arguments, workingDirectory);
         }
         if (!lock.isLocked() && !standalone) {
             errLine(pd::i18n("Cannot create the lock file %1; check the permissions of its folder")

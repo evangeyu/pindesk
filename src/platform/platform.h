@@ -42,7 +42,7 @@ QString shortcutStatus();
 QString desktopId();
 
 // A launcher entry for the running executable: in the user's applications folder on Linux, a
-// Start menu shortcut on Windows.
+// Start menu shortcut on Windows. On macOS it is the app bundle, and installing only checks its place.
 // On KDE it is also what authorises direct per-screen capture through KWin, and it is
 // what lets the desktop file the global shortcuts under this program's name.
 QString desktopEntryPath();
@@ -52,7 +52,7 @@ bool uninstallDesktopEntry(QString *message);
 QString installedDesktopEntry();
 
 // Start with the desktop session: an entry in the user's autostart folder on Linux, a value under
-// the user's Run key in the registry on Windows.
+// the user's Run key in the registry on Windows, a property list in LaunchAgents on macOS.
 QString autostartEntryPath();
 bool autostartEnabled();
 bool setAutostart(bool on, QString *message);
@@ -60,6 +60,15 @@ bool setAutostart(bool on, QString *message);
 // Removes the key bindings the desktop saved for this program (KDE). Call after the
 // main process has exited; true when nothing is left.
 bool forgetDesktopShortcuts(QString *message);
+
+// Makes this program the active one, so that a window it is about to open has the keyboard (macOS).
+void activateProgram();
+
+// macOS files permissions such as the one to record the screen under the program that started this
+// one: started from a terminal, that is the terminal. Then the main process is started anew the way
+// the desktop does it. False on the other systems, and with PINDESK_FOREGROUND set.
+bool startedOutsideDesktop();
+bool startThroughDesktop(QString *error);  // runs `background`
 
 // Where QSettings stores preferences (a file path, or a registry path on Windows).
 QString settingsLocation();

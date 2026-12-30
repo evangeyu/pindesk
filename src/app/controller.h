@@ -33,7 +33,13 @@ class ManagePanel;
 class PinWindow;
 class PortalShortcuts;
 class SelectionSession;
+#ifdef Q_OS_MACOS
+class MacHotkeys;
+using OwnHotkeys = MacHotkeys;
+#else
 class WinHotkeys;
+using OwnHotkeys = WinHotkeys;
+#endif
 
 class Controller : public QObject
 {
@@ -131,6 +137,8 @@ private:
     void notify(const QString &text, bool warning = false);
     void setupHotkeys();
     void configureHotkeysInteractive();
+    QString hotkeySetting(const ShortcutAction &action) const;
+    void explainScreenPermission();
     QList<ShortcutAction> shortcutActions() const;
     void onShortcut(const QString &id);
     QString shortcutStatusText() const;
@@ -152,7 +160,7 @@ private:
     QAction *m_skipAction = nullptr;
     bool m_trayPending = true;    // the tray may appear only some time after login
     QStringList m_earlyMessages;  // what there was to say before that
-    WinHotkeys *m_hotkeys = nullptr;
+    OwnHotkeys *m_hotkeys = nullptr;  // Windows and macOS
     PortalShortcuts *m_portalShortcuts = nullptr;
 
     Stage m_stage = Stage::Idle;
@@ -182,7 +190,7 @@ private:
     QString m_lastScreenName;
     QStringList m_startupNotes;
     QStringList m_captureNotes;
-    QList<HotkeyResult> m_hotkeyResults;  // Windows
+    QList<HotkeyResult> m_hotkeyResults;  // Windows and macOS
     QTimer m_saveTimer;
     QTimer m_guard;
     QTimer m_layoutTimer;

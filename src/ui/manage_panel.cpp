@@ -174,6 +174,7 @@ ManagePanel::ManagePanel(PinManager *pins, WindowBackend *backend, QScreen *scre
         connect(m_pins, &PinManager::added, this, &ManagePanel::refresh);
         connect(m_pins, &PinManager::removed, this, &ManagePanel::refresh);
         connect(m_pins, &PinManager::visibilityChanged, this, &ManagePanel::refresh);
+        connect(m_pins, &PinManager::pictureChanged, this, &ManagePanel::refresh);
     }
 
     m_grip = new Grip(this);
@@ -437,11 +438,11 @@ void ManagePanel::rebuild()
         if (!s)
             continue;
         ++index;
-        QString label = QStringLiteral("%1 · %2×%3").arg(index).arg(s->image.width()).arg(s->image.height());
+        QString label = QStringLiteral("%1 · %2×%3").arg(index).arg(s->pictureSize().width()).arg(s->pictureSize().height());
         if (m_pins->isUserHidden(id))
             label += i18n(" · hidden");
-        // The list shows the whole image, also for a collapsed pin.
-        auto *item = new QListWidgetItem(QIcon(thumbnail(id, s->image)), label);
+        // The list shows the whole picture, also for a collapsed pin.
+        auto *item = new QListWidgetItem(QIcon(thumbnail(id, s->picture())), label);
         item->setData(Qt::UserRole, id.toString());
         m_list->addItem(item);
         if (id == keep)

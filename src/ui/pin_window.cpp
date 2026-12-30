@@ -3,6 +3,7 @@
 #include "ui/pin_window.h"
 
 #include "core/i18n.h"
+#include "core/shortcut_spec.h"
 #include "platform/window_backend.h"
 
 #include <QActionGroup>
@@ -28,7 +29,14 @@ namespace pd {
 
 namespace {
 constexpr double kDragThreshold = 4.0;
+constexpr QSizeF kCompactSize(160, 80);
 const QColor kAccent(0x39, 0x83, 0xff);
+
+// The same distance in both directions, so that a step and its reverse lead back to the same place.
+QPoint rounded(const QPointF &by)
+{
+    return QPoint(int(std::lround(by.x())), int(std::lround(by.y())));
+}
 
 // Everything needed to draw a pin, detached from the window that shows it.
 struct PinPicture {
@@ -53,7 +61,7 @@ void drawPicture(QPainter &p, const PinPicture &picture, double dpr)
 
 PinPicture pictureOf(const PinState &s, const CompactLayout &layout, const QSizeF &view, bool translucent)
 {
-    return {s.image, s.compact ? layout.sourcePx : QRectF(QPointF(0, 0), QSizeF(s.image.size())), view,
+    return {s.picture(), s.compact ? layout.sourcePx : QRectF(QPointF(0, 0), QSizeF(s.pictureSize())), view,
             translucent ? s.opacity : 1.0, s.compact};
 }
 
@@ -122,21 +130,29 @@ QRect PinWindow::screenBounds() const
     return s ? QRect(QPoint(0, 0), s->geometry().size()) : QRect();
 }
 
+QSize PinWindow::View::window() const
+{
+    return QSize(std::max(1, int(std::ceil(size.width() - 1e-6))), std::max(1, int(std::ceil(size.height() - 1e-6))));
+}
+
+PinWindow::View PinWindow::viewOf(const PinState &state)
+{
+    const QSizeF full = state.fullSize();
+    if (!state.compact)
+        return {full, {}};
+    const CompactLayout layout = compactLayout(state.pictureSize(), full, state.compactAnchor(), kCompactSize);
+    return {layout.windowSize, layout};
+}
+
 void PinWindow::applyGeometry()
 {
     const PinState *s = state();
     if (!s)
         return;
-    const QSizeF full = s->fullSize();
-    if (s->compact) {
-        m_layout = compactLayout(s->image.size(), full, s->compactAnchorPx, compactSize());
-        m_viewSize = m_layout.windowSize;
-    } else {
-        m_layout = CompactLayout();
-        m_viewSize = full;
-    }
-    const QSize window(std::max(1, int(std::ceil(m_viewSize.width() - 1e-6))),
-                       std::max(1, int(std::ceil(m_viewSize.height() - 1e-6))));
+    const View view = viewOf(*s);
+    m_layout = view.layout;
+    m_viewSize = view.size;
+    const QSize window = view.window();
     if (size() != window)
         setFixedSize(window);
     if (s->hasPos)
@@ -150,6 +166,7 @@ void PinWindow::setWanted(bool visible)
         finishDrag(true);
         endHandover();
         closeMenu();
+        endCrop(false);
     }
     m_wanted = visible;
     const bool show = m_wanted && (!m_concealed || m_backend->concealByTransparency());
@@ -165,6 +182,8 @@ void PinWindow::setConcealed(bool on)
         finishDrag(true);  // a pin in the hand is put down first, so that nothing of it is captured
         endHandover();
         closeMenu();
+        if (m_crop)
+            m_crop->release();  // the frame is still there afterwards
     }
     m_concealed = on;
     if (m_backend->concealByTransparency()) {
@@ -218,7 +237,7 @@ void PinWindow::applyOpacity()
 bool PinWindow::buttonsVisible() const
 {
     const PinState *s = state();
-    return m_hover && s && !s->compact && !m_dragging && width() >= 64 && height() >= 28;
+    return m_hover && s && !s->compact && !m_dragging && !m_crop && width() >= 64 && height() >= 28;
 }
 
 QRectF PinWindow::closeButtonRect() const
@@ -247,6 +266,10 @@ void PinWindow::paintEvent(QPaintEvent *)
     }
     drawPicture(p, reduced(pictureOf(*s, m_layout, m_viewSize, m_backend->concealByTransparency()), devicePixelRatioF(), &m_reduced),
                 devicePixelRatioF());
+    if (m_crop) {
+        m_crop->paint(p, viewRect());
+        return;
+    }
 
     p.setBrush(Qt::NoBrush);
     const QRectF border = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
@@ -298,6 +321,17 @@ void PinWindow::leaveEvent(QEvent *)
 void PinWindow::mousePressEvent(QMouseEvent *event)
 {
     endHandover();
+    m_suppressMenu = false;
+    if (m_crop) {
+        m_lastReported = event->position();
+        if (event->button() == Qt::RightButton) {
+            endCrop(false);
+            m_suppressMenu = true;
+        } else if (event->button() == Qt::LeftButton) {
+            m_crop->press(pointerPos(event->position()), viewRect());
+        }
+        return;
+    }
     if (event->button() != Qt::LeftButton)
         return;
     m_pressed = true;
@@ -311,6 +345,16 @@ void PinWindow::mouseMoveEvent(QMouseEvent *event)
     if (event->position() != m_reportedPos)
         m_posCorrection = false;  // the pointer moved: this position is fresh
     m_lastReported = event->position();
+    if (m_crop) {
+        const QPointF at = pointerPos(event->position());
+        if (event->buttons() & Qt::LeftButton) {
+            m_crop->moveTo(at, viewRect());
+            update();
+        } else {
+            setCursor(m_crop->cursorAt(at, viewRect()));
+        }
+        return;
+    }
     if (!m_pressed || !(event->buttons() & Qt::LeftButton))
         return;
     if (!m_dragging) {
@@ -434,6 +478,11 @@ void PinWindow::mouseReleaseEvent(QMouseEvent *event)
 {
     if (event->button() != Qt::LeftButton)
         return;
+    if (m_crop) {
+        m_crop->release();
+        m_suppressRelease = false;
+        return;
+    }
     const bool wasDragging = m_dragging;
     const bool wasPressed = m_pressed;
     if (wasDragging && m_backend->layerShell(this))
@@ -469,6 +518,10 @@ void PinWindow::mouseDoubleClickEvent(QMouseEvent *event)
     m_dragging = false;
     m_suppressRelease = true;
     m_lastReported = event->position();
+    if (m_crop) {
+        endCrop(true);
+        return;
+    }
     const QPointF at = pointerPos(event->position());
     if (buttonsVisible() && (closeButtonRect().contains(at) || menuButtonRect().contains(at)))
         return;
@@ -480,26 +533,26 @@ void PinWindow::toggleCompact(const QPointF &local)
     const PinState *s = state();
     if (!s || s->image.isNull())
         return;
-    const QSize image = s->image.size();
+    const QSize picture = s->pictureSize();
     const QSizeF full = s->fullSize();
     const QRect bounds = screenBounds();
     const QPoint before = s->pos;
 
     if (!s->compact) {
-        const QPointF anchorPx(local.x() / full.width() * image.width(), local.y() / full.height() * image.height());
-        const CompactLayout layout = compactLayout(image, full, anchorPx, compactSize());
+        const QPointF anchorPx(local.x() / full.width() * picture.width(), local.y() / full.height() * picture.height());
+        const CompactLayout layout = compactLayout(picture, full, anchorPx, kCompactSize);
         if (layout.windowSize.width() >= full.width() && layout.windowSize.height() >= full.height())
             return;  // already as small as the compact view
-        const QPoint pos = collapseTopLeft(s->pos, image, full, layout, anchorPx).toPoint();
+        const QPoint pos = collapseTopLeft(s->pos, picture, full, layout, anchorPx).toPoint();
         m_pins->modify(m_id, [&](PinState &st) {
             st.compact = true;
-            st.compactAnchorPx = anchorPx;
+            st.compactAnchorPx = pictureToImage(anchorPx, st.part(), st.orientation);
             if (st.hasPos)
                 st.pos = clampTopLeft(pos, layout.windowSize.toSize(), bounds, kMinVisible);
         });
     } else {
         // Expand around the same content point, wherever the small window has been dragged.
-        const QPoint pos = expandTopLeft(s->pos, image, full, m_layout, s->compactAnchorPx).toPoint();
+        const QPoint pos = expandTopLeft(s->pos, picture, full, m_layout, s->compactAnchor()).toPoint();
         m_pins->modify(m_id, [&](PinState &st) {
             st.compact = false;
             if (st.hasPos)
@@ -538,7 +591,7 @@ void PinWindow::setZoom(double zoom, const QPointF &anchorLocal)
         return;
     const QPoint before = s->pos;
     const QPointF topLeft = zoomTopLeft(s->pos, anchorLocal, s->zoom, zoom);
-    const QSize newSize = (s->baseSize * zoom).toSize();
+    const QSize newSize = s->sizeAt(zoom).toSize();
     const QRect bounds = screenBounds();
     m_pins->modify(m_id, [&](PinState &st) {
         st.zoom = zoom;
@@ -556,10 +609,112 @@ void PinWindow::setOpacityValue(double opacity)
     applyOpacity();
 }
 
+void PinWindow::startCrop()
+{
+    const PinState *s = state();
+    if (m_crop || !s || s->image.isNull())
+        return;
+    endHandover();
+    if (s->compact)
+        toggleCompact(QPointF());
+    m_pressed = false;
+    m_crop = std::make_unique<PinCrop>(s->pictureSize());
+    if (!isActiveWindow())
+        activateWindow();  // for Enter and Esc, when it was started from the menu
+    setCursor(m_crop->cursorAt(pointerPos(m_lastReported), viewRect()));
+    update();
+}
+
+void PinWindow::endCrop(bool apply)
+{
+    if (!m_crop)
+        return;
+    const std::unique_ptr<PinCrop> crop = std::move(m_crop);
+    unsetCursor();
+    update();
+    const PinState *s = state();
+    if (!apply || !s || crop->isWhole())
+        return;
+    PinState next = *s;
+    next.crop = pictureToImage(crop->frame(), s->part(), s->orientation);
+    // What is left does not move on the screen.
+    const QPointF corner = mapPixelsToView(crop->frame(), viewRect(), s->pictureSize()).topLeft();
+    next.pos = clampTopLeft(s->pos + rounded(corner), viewOf(next).window(), screenBounds(), kMinVisible);
+    reshape(next);
+}
+
+void PinWindow::cropKey(QKeyEvent *event)
+{
+    if (event->key() == Qt::Key_Escape) {
+        endCrop(false);
+    } else if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+        endCrop(true);
+    } else {
+        m_crop->nudge(event->key(), event->modifiers());
+        update();
+    }
+}
+
+void PinWindow::turn(Orientation (*step)(const Orientation &))
+{
+    if (const PinState *s = state()) {
+        PinState next = *s;
+        next.orientation = step(s->orientation);
+        rearrange(next);
+    }
+}
+
+void PinWindow::restorePicture()
+{
+    if (const PinState *s = state()) {
+        PinState next = *s;
+        next.crop = {};
+        next.orientation = {};
+        rearrange(next);
+    }
+}
+
+// What is in the middle of the window stays there. If that takes the pin beyond the edge of the
+// screen, it moves back until all of it can be seen.
+void PinWindow::rearrange(const PinState &next)
+{
+    const PinState *s = state();
+    if (!s || s->image.isNull())
+        return;
+    const View view = viewOf(next);
+    QPointF middle(view.size.width() / 2, view.size.height() / 2);  // where it is in the new window
+    if (!s->compact) {
+        const QSize now = s->pictureSize();
+        const QSize then = next.pictureSize();
+        const QPointF px = imageToPicture(pictureToImage(QPointF(now.width() / 2.0, now.height() / 2.0), s->part(), s->orientation),
+                                          next.part(), next.orientation);
+        middle = QPointF(px.x() * view.size.width() / then.width(), px.y() * view.size.height() / then.height());
+    }
+    PinState placed = next;
+    placed.pos = s->pos + rounded(QPointF(m_viewSize.width() / 2, m_viewSize.height() / 2) - middle);
+    if (view.window() != size())
+        placed.pos = keepOnScreen(placed.pos, view.window(), screenBounds().size());
+    reshape(placed);
+}
+
+// Takes over the crop, the orientation and the place.
+void PinWindow::reshape(const PinState &next)
+{
+    const QPoint before = state()->pos;
+    m_pins->modify(m_id, [&](PinState &st) {
+        st.crop = next.crop;
+        st.orientation = next.orientation;
+        if (st.hasPos)
+            st.pos = next.pos;
+    });
+    surfaceMovedFrom(before);
+    applyGeometry();
+}
+
 void PinWindow::wheelEvent(QWheelEvent *event)
 {
     const PinState *s = state();
-    if (!s || m_drag.active())
+    if (!s || m_drag.active() || m_crop)
         return;
     endHandover();
     // Some platforms turn Shift+wheel into a horizontal wheel.
@@ -586,7 +741,13 @@ void PinWindow::keyPressEvent(QKeyEvent *event)
     const PinState *s = state();
     if (!s)
         return;
-    const bool ctrl = event->modifiers() & Qt::ControlModifier;
+    if (m_crop) {
+        cropKey(event);
+        return;
+    }
+    const Qt::KeyboardModifiers modifiers = event->modifiers() & ~Qt::KeypadModifier;
+    const bool ctrl = modifiers & Qt::ControlModifier;
+    const bool once = !event->isAutoRepeat();  // a key held down does not spin the pin
     if (event->key() == Qt::Key_Escape) {
         if (s->compact)
             toggleCompact(QPointF());
@@ -598,6 +759,14 @@ void PinWindow::keyPressEvent(QKeyEvent *event)
         emit saveRequested(m_id);
     } else if (ctrl && event->key() == Qt::Key_0) {
         setZoom(1.0, QPointF(width() / 2.0, height() / 2.0));
+    } else if (modifiers == Qt::NoModifier && event->key() == Qt::Key_T && once) {
+        startCrop();
+    } else if (modifiers == Qt::NoModifier && event->key() == Qt::Key_R && once) {
+        turn(turnedClockwise);
+    } else if (modifiers == Qt::AltModifier && event->key() == Qt::Key_H && once) {
+        turn(flippedHorizontally);
+    } else if (modifiers == Qt::AltModifier && event->key() == Qt::Key_V && once) {
+        turn(flippedVertically);
     } else {
         QWidget::keyPressEvent(event);
     }
@@ -605,7 +774,7 @@ void PinWindow::keyPressEvent(QKeyEvent *event)
 
 void PinWindow::contextMenuEvent(QContextMenuEvent *event)
 {
-    if (m_drag.active())
+    if (m_drag.active() || m_crop || (std::exchange(m_suppressMenu, false) && event->reason() == QContextMenuEvent::Mouse))
         return;
     showMenu(event->globalPos(), event->pos());
 }
@@ -618,12 +787,12 @@ void PinWindow::showMenu(const QPoint &globalPos, const QPointF &local)
     // On the heap and watched: while the menu is open, a shortcut or a command may close this pin.
     auto *menu = new QMenu(this);
     m_menu = menu;
-    QAction *copy = menu->addAction(i18n("Copy\tCtrl+C"));
+    QAction *copy = menu->addAction(keyNames(i18n("Copy\tCtrl+C")));
     QAction *copyClose = menu->addAction(i18n("Copy and close"));
-    QAction *save = menu->addAction(i18n("Save as…\tCtrl+S"));
+    QAction *save = menu->addAction(keyNames(i18n("Save as…\tCtrl+S")));
     menu->addSeparator();
     QAction *compact = menu->addAction(s->compact ? i18n("Unfold\tDouble click") : i18n("Fold around this point\tDouble click"));
-    QAction *reset = menu->addAction(i18n("Original size\tCtrl+0"));
+    QAction *reset = menu->addAction(keyNames(i18n("Original size\tCtrl+0")));
     reset->setEnabled(!s->compact && std::abs(s->zoom - 1.0) > 1e-9);
     QMenu *opacity = menu->addMenu(i18n("Opacity"));
     const int levels[] = {100, 85, 70, 50, 30};
@@ -635,6 +804,13 @@ void PinWindow::showMenu(const QPoint &globalPos, const QPointF &local)
         a->setData(level);
         opacityActions.append(a);
     }
+    menu->addSeparator();
+    QAction *crop = menu->addAction(i18n("Crop…\tT"));
+    QAction *turnRight = menu->addAction(i18n("Turn clockwise\tR"));
+    QAction *flipH = menu->addAction(keyNames(i18n("Flip horizontally\tAlt+H")));
+    QAction *flipV = menu->addAction(keyNames(i18n("Flip vertically\tAlt+V")));
+    QAction *restore = s->isRearranged() ? menu->addAction(i18n("Restore the whole original picture")) : nullptr;
+    menu->addSeparator();
     QAction *beside = nullptr;
     QList<QAction *> screenActions;
     if (m_backend->canPosition(this)) {
@@ -674,6 +850,16 @@ void PinWindow::showMenu(const QPoint &globalPos, const QPointF &local)
         setZoom(1.0, local);
     } else if (opacityActions.contains(chosen)) {
         setOpacityValue(chosen->data().toInt() / 100.0);
+    } else if (chosen == crop) {
+        startCrop();
+    } else if (chosen == turnRight) {
+        turn(turnedClockwise);
+    } else if (chosen == flipH) {
+        turn(flippedHorizontally);
+    } else if (chosen == flipV) {
+        turn(flippedVertically);
+    } else if (chosen == restore) {
+        restorePicture();
     } else if (chosen == beside) {
         emit moveBesideRequested(id);
     } else if (screenActions.contains(chosen)) {
