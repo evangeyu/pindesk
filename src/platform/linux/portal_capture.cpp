@@ -4,6 +4,7 @@
 
 #include "core/screen_layout.h"
 #include "platform/linux/portal_bus.h"
+#include "storage/image_files.h"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -13,10 +14,12 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
-#include <QImageReader>
 #include <QRandomGenerator>
 #include <QScreen>
 #include <QUrl>
+
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace pd {
 
@@ -25,6 +28,19 @@ const QString kService = QStringLiteral("org.freedesktop.portal.Desktop");
 const QString kPath = QStringLiteral("/org/freedesktop/portal/desktop");
 const QString kScreenshot = QStringLiteral("org.freedesktop.portal.Screenshot");
 const QString kRequest = QStringLiteral("org.freedesktop.portal.Request");
+
+// Whether the file named in the portal's reply is one it made for this request: a regular
+// file of this user (no link to something else), created after the request was sent. When
+// in doubt the answer is no; the file then simply stays where the portal put it.
+bool madeForRequest(const QString &path, const QDateTime &asked)
+{
+    struct stat st;
+    if (::lstat(QFile::encodeName(path).constData(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid() || st.st_nlink != 1)
+        return false;
+    const QFileInfo info(path);
+    const QDateTime born = info.birthTime();
+    return (born.isValid() ? born : info.lastModified()) >= asked;
+}
 }  // namespace
 
 PortalScreenCapture::PortalScreenCapture(QObject *parent) : CaptureBackend(parent)
@@ -167,19 +183,17 @@ void PortalScreenCapture::onResponse(uint response, const QVariantMap &results)
         return;
     }
     const QString path = url.toLocalFile();
-    QImageReader reader(path);
-    reader.setAutoTransform(false);
-    const QImage image = reader.read();
-
-    // Only a file this very request produced is removed: named by the reply and written after we asked.
-    const QFileInfo info(path);
-    if (m_removeFile && info.isFile() && info.lastModified() >= m_started.addSecs(-2))
-        QFile::remove(path);
+    QString why;
+    const QImage image = readImage(path, &why);
 
     if (image.isNull()) {
-        fail(QStringLiteral("系统截图的结果无法解码：%1").arg(reader.errorString()));
+        fail(QStringLiteral("系统截图的结果无法解码：%1（文件 %2）").arg(why, path));
         return;
     }
+    // KDE's portal leaves its picture of the whole desktop in the Pictures folder. It is
+    // removed once its content is safely in memory, and only when it was made for this request.
+    if (m_removeFile && madeForRequest(path, m_started))
+        QFile::remove(path);
     handleImage(image);
 }
 

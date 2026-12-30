@@ -59,6 +59,7 @@ public:
     bool toggleAllHidden();                          // returns true when pins are now hidden
     QSet<QUuid> hiddenSet() const { return m_hidden; }
     void setHiddenSet(const QSet<QUuid> &ids);
+    void reveal(const QUuid &id);                    // this one only; the others stay hidden
 
     // Recently closed pins, memory only.
     int closedCount() const { return m_closed.size(); }

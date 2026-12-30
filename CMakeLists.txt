@@ -30,6 +30,7 @@ add_library(pd_core STATIC
   src/core/placement.cpp
   src/core/pin_manager.cpp
   src/core/shortcut_spec.cpp
+  src/storage/image_files.cpp
   src/storage/session_store.cpp
 )
 target_include_directories(pd_core PUBLIC src)
@@ -100,6 +101,14 @@ elseif(UNIX AND NOT APPLE)
     message(WARNING "libwayland-client not found: captures on Wayland cannot wait for the compositor.")
   endif()
 
+  # `pindesk install` makes the desktop start the program from wherever it is, also from the
+  # build folder. A search path left in there would decide where its libraries come from, and
+  # with unpacked development packages it can point into a folder anybody may fill (/tmp).
+  option(PINDESK_BUILD_RPATH "Keep the build machine's library paths in the program (only for a Qt outside the system folders)" OFF)
+  if(NOT PINDESK_BUILD_RPATH)
+    set_target_properties(pindesk PROPERTIES SKIP_BUILD_RPATH ON)
+  endif()
+
   # Optional module: per-pin layer surfaces on KDE Plasma. The program itself does not
   # link LayerShellQt and falls back to ordinary windows when the module cannot be loaded.
   option(PINDESK_LAYER_SHELL "Build the LayerShellQt module (pins stay on top on KDE Wayland)" ON)
@@ -114,6 +123,9 @@ elseif(UNIX AND NOT APPLE)
       target_include_directories(pindesk_layershell PRIVATE src)
       target_link_libraries(pindesk_layershell PRIVATE Qt6::Gui LayerShellQt::Interface)
       set_target_properties(pindesk_layershell PROPERTIES AUTOMOC OFF)
+      if(NOT PINDESK_BUILD_RPATH)
+        set_target_properties(pindesk_layershell PROPERTIES SKIP_BUILD_RPATH ON)
+      endif()
       add_dependencies(pindesk pindesk_layershell)
       install(TARGETS pindesk_layershell LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/pindesk)
     else()
@@ -158,8 +170,16 @@ if(BUILD_TESTING)
   pd_test(test_screen_layout pd_core)
   pd_test(test_pins pd_core)
   pd_test(test_session pd_core)
+  pd_test(test_images pd_core)
   pd_test(test_shortcuts pd_core)
   pd_test(test_selection pd_ui)
+
+  if(UNIX AND NOT APPLE)
+    # The real program, started without a display and with a home folder of its own.
+    pd_test(test_program Qt6::Gui)
+    target_compile_definitions(test_program PRIVATE PINDESK_PROGRAM="$<TARGET_FILE:pindesk>")
+    add_dependencies(test_program pindesk)
+  endif()
 
   if(UNIX AND NOT APPLE AND TARGET LayerShellQt::Interface)
     # Helper for tests/desktop/run_nested.py: paints a known pattern on every screen.

@@ -5,6 +5,7 @@
 #include "core/geometry.h"
 #include "platform/window_backend.h"
 
+#include <QCloseEvent>
 #include <QLineF>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -449,6 +450,13 @@ void SelectionOverlay::drawLoupe(QPainter &p)
     p.setFont(f);
     p.setPen(Qt::white);
     p.drawText(label, Qt::AlignCenter, QStringLiteral("%1, %2").arg(c.x()).arg(c.y()));
+}
+
+void SelectionOverlay::closeEvent(QCloseEvent *event)
+{
+    // Closed by the desktop (Alt+F4, its screen went away); the program itself only hides it.
+    event->accept();
+    emit cancelRequested();
 }
 
 void SelectionOverlay::paintEvent(QPaintEvent *event)

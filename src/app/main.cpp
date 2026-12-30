@@ -5,6 +5,7 @@
 #include "app/controller.h"
 #include "app/ipc.h"
 #include "platform/platform.h"
+#include "storage/session_store.h"
 
 #include <QApplication>
 #include <QDir>
@@ -170,9 +171,25 @@ int runUninstall(const pd::Command &command, const QString &cwd)
         if (QFile::exists(settingsFile) && QFile::remove(settingsFile))
             out << QStringLiteral("已删除设置：%1").arg(settingsFile) << Qt::endl;
         QDir().rmdir(QFileInfo(settingsFile).absolutePath());  // only when empty
-        if (!dataDir.isEmpty() && QDir(dataDir).exists() && QDir(dataDir).removeRecursively())
-            out << QStringLiteral("已删除保存的会话：%1").arg(dataDir) << Qt::endl;
-        QDir().rmdir(QFileInfo(dataDir).absolutePath());
+        if (!dataDir.isEmpty() && QDir(dataDir).exists()) {
+            // The same user may have PinDesk running in another graphical session.
+            pd::SessionStore store(dataDir);
+            QString why;
+            if (!store.lock(&why)) {
+                err << QStringLiteral("没有删除保存的会话：%1").arg(why) << Qt::endl;
+                code = 1;
+            } else {
+                QDir(dataDir + QStringLiteral("/session")).removeRecursively();
+                store.unlock();
+                if (QDir(dataDir).removeRecursively()) {
+                    out << QStringLiteral("已删除保存的会话：%1").arg(dataDir) << Qt::endl;
+                    QDir().rmdir(QFileInfo(dataDir).absolutePath());
+                } else {
+                    err << QStringLiteral("没能删干净保存的会话：%1").arg(dataDir) << Qt::endl;
+                    code = 1;
+                }
+            }
+        }
     } else if (QFile::exists(settingsFile) || QDir(dataDir).exists()) {
         out << QStringLiteral("设置和保存的会话没有动（uninstall --purge 会一并删除）") << Qt::endl;
     }
@@ -237,8 +254,9 @@ int main(int argc, char **argv)
     if (command.kind == pd::Command::Kind::Doctor || command.kind == pd::Command::Kind::ClearSession) {
         // Not running: answer from a short-lived instance without becoming the main process.
         pd::Controller controller;
-        print(controller.execute(command, workingDirectory));
-        return 0;
+        const pd::ipc::Reply reply = controller.execute(command, workingDirectory);
+        print(reply);
+        return reply.code;
     }
 
     // Two cold starts at the same moment: one takes the lock, the other waits and becomes a client.

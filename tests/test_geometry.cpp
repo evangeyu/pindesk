@@ -27,9 +27,11 @@ private slots:
     {
         QCOMPARE(mapEdge(-50, 0, 100, 200), 0);
         QCOMPARE(mapEdge(500, 0, 100, 200), 200);
-        QVERIFY_EXCEPTION_THROWN(mapEdge(1, 0, 0, 100), std::invalid_argument);
-        QVERIFY_EXCEPTION_THROWN(mapEdge(1, 0, 100, 0), std::invalid_argument);
-        QVERIFY_EXCEPTION_THROWN(mapEdge(qQNaN(), 0, 100, 100), std::invalid_argument);
+        // Called from event handlers: nonsense must not end the program.
+        QCOMPARE(mapEdge(1, 0, 0, 100), 0);
+        QCOMPARE(mapEdge(1, 0, 100, 0), 0);
+        QCOMPARE(mapEdge(qQNaN(), 0, 100, 100), 0);
+        QCOMPARE(mapEdge(50, 0, qInf(), 100), 0);
     }
 
     void adjacentIntervalsShareTheirEdge()
@@ -137,6 +139,23 @@ private slots:
         // Nowhere to go inside a tiny area: keep the size, shift by a corner.
         const QRect tight(480, 380, 340, 240);
         QCOMPARE(choosePlacement(desired, tight, {desired}, false), QPoint(520, 420));
+    }
+
+    void carryOverKeepsAPinReachable()
+    {
+        const QSize pin(240, 160);
+        // Same size: untouched, wherever it is.
+        QCOMPARE(carryOver(QPoint(-200, 790), pin, QSize(1280, 800), QSize(1280, 800), 24), QPoint(-200, 790));
+        // The screen halves: same relative place, and what was whole stays whole.
+        QCOMPARE(carryOver(QPoint(100, 100), pin, QSize(1280, 800), QSize(640, 400), 24), QPoint(50, 50));
+        QCOMPARE(carryOver(QPoint(1000, 620), pin, QSize(1280, 800), QSize(640, 400), 24), QPoint(400, 240));
+        // It was mostly off the screen before: 24 units stay visible.
+        QCOMPARE(carryOver(QPoint(1250, 100), pin, QSize(1280, 800), QSize(640, 400), 24), QPoint(616, 50));
+        // Too large for the new screen: the corner stays on it.
+        QCOMPARE(carryOver(QPoint(0, 0), QSize(1000, 700), QSize(1280, 800), QSize(640, 400), 24), QPoint(0, 0));
+        // Nothing known about the old or the new screen.
+        QCOMPARE(carryOver(QPoint(10, 20), pin, QSize(), QSize(640, 400), 24), QPoint(10, 20));
+        QCOMPARE(carryOver(QPoint(10, 20), pin, QSize(640, 400), QSize(), 24), QPoint(10, 20));
     }
 };
 

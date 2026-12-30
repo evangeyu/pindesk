@@ -22,6 +22,7 @@
 
 #include <memory>
 
+class QAction;
 class QMenu;
 class QScreen;
 class QSystemTrayIcon;
@@ -48,6 +49,8 @@ public:
     QJsonObject stateJson() const;
 
 private:
+    class PinsAside;
+
     // idle -> preparing -> grabbing -> selecting -> (commit) -> clean-up -> idle
     enum class Stage { Idle, Preparing, Grabbing, Selecting };
     struct Mode {
@@ -67,6 +70,7 @@ private:
 
     QUuid addPinFromImage(const QImage &image, QScreen *screen);
     void createWindow(const QUuid &id, bool flash);
+    void openView(const QUuid &id, QScreen *screen, bool flash);
     void destroyWindow(const QUuid &id);
     void applyVisibility();
     void copyPin(const QUuid &id, bool closeAfter);
@@ -80,7 +84,25 @@ private:
     QScreen *screenByName(const QString &name) const;
     QScreen *preferredScreen() const;
     double screenScale(QScreen *screen, bool *measured = nullptr) const;
-    void onScreenRemoved(QScreen *screen);
+    void onPinClosedByDesktop(const QUuid &id);
+
+    // Screens coming, going and changing size.
+    struct Place {
+        QString screenName;
+        QPoint pos;
+        QSize screenSize;
+        bool operator==(const Place &) const = default;
+    };
+    struct Displaced {
+        Place own;  // where the user left the pin
+        Place now;  // where it had to go because that screen is missing or smaller
+    };
+    static Place placeOf(const PinState &state) { return {state.screenName, state.pos, state.screenSize}; }
+    Place ownPlace(const QUuid &id) const;
+    QScreen *settle(const QUuid &id, const QScreen *gone = nullptr);
+    void arrangePins(const QScreen *gone = nullptr);
+    void watchScreen(QScreen *screen);
+    void onLayoutChanged();
 
     bool pasteFromClipboard(QString *why);
     int pinFiles(const QStringList &files, const QString &workingDirectory, QStringList *errors);
@@ -89,7 +111,9 @@ private:
     void scheduleSave();
     void saveNow();
     void restoreSession();
-    void clearSession();
+    bool clearSession(QString *message);
+    void clearSessionInteractive(QWidget *parent);
+    QString saveBeforeQuit();
 
     void buildTray();
     void createTrayIcon(int attempt);
@@ -103,6 +127,7 @@ private:
     QString shortcutStatusText() const;
     QString shortcutState() const;
     void reloadIntegration();
+    void quitInteractive();
     void quit();
 
     QSettings m_settings;
@@ -115,6 +140,9 @@ private:
     QPointer<SelectionSession> m_session;
     QSystemTrayIcon *m_tray = nullptr;
     QMenu *m_trayMenu = nullptr;
+    QAction *m_skipAction = nullptr;
+    bool m_trayPending = true;    // the tray may appear only some time after login
+    QStringList m_earlyMessages;  // what there was to say before that
     WinHotkeys *m_hotkeys = nullptr;
     PortalShortcuts *m_portalShortcuts = nullptr;
 
@@ -130,13 +158,21 @@ private:
     bool m_toldAboutAuthorization = false;
     int m_kwinAuthorized = -1;  // -1 unknown, 0 refused, 1 granted
     QString m_lastBackend;
-    QHash<QString, double> m_screenScale;  // learned from exact frames; Qt rounds fractional scales up
+    struct MeasuredScale {
+        double scale = 1.0;
+        QSize screenSize;       // it holds only as long as the screen still looks like this
+        double reported = 1.0;  // what Qt said at that time
+    };
+    QHash<QString, MeasuredScale> m_screenScale;  // learned from exact frames; Qt rounds fractional scales up
+    QHash<QUuid, Displaced> m_displaced;
+    int m_dialogs = 0;  // modal dialogs that are open; pins step aside meanwhile
     QString m_lastScreenName;
     QStringList m_startupNotes;
     QStringList m_captureNotes;
-    QStringList m_hotkeyNotes;
+    QList<HotkeyResult> m_hotkeyResults;  // Windows
     QTimer m_saveTimer;
     QTimer m_guard;
+    QTimer m_layoutTimer;
 };
 
 }  // namespace pd

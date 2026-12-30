@@ -114,7 +114,7 @@ QString shortcutStatus()
     const QString toggle = settings.value(QStringLiteral("hotkeys/toggle")).toString();
     if (capture.isEmpty() && toggle.isEmpty())
         return QStringLiteral("未启用全局热键（在设置文件的 hotkeys/capture、hotkeys/toggle 中填写按键后生效）");
-    return QStringLiteral("全局热键：截图 %1，显隐 %2").arg(capture.isEmpty() ? QStringLiteral("无") : capture,
+    return QStringLiteral("设置里的全局热键：截图 %1，显隐 %2（常驻进程启动时注册；现在应答的不是常驻进程）").arg(capture.isEmpty() ? QStringLiteral("无") : capture,
                                                        toggle.isEmpty() ? QStringLiteral("无") : toggle);
 }
 

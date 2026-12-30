@@ -29,7 +29,10 @@ bool attachPin(QWindow *window, int x, int y, bool passive)
     // shifted by the size of a top or left panel.
     layer->setExclusiveZone(-1);
     layer->setKeyboardInteractivity(passive ? LayerWindow::KeyboardInteractivityNone : LayerWindow::KeyboardInteractivityOnDemand);
-    layer->setCloseOnDismissed(false);  // an unplugged screen must not destroy the pin
+    // The compositor "closes" a surface when the user closes the window (Alt+F4) and when its
+    // screen goes away. It ignores every later move of that surface, so the window has to hear
+    // of it; the controller then finds out which of the two it was.
+    layer->setCloseOnDismissed(!passive);
     layer->setMargins(QMargins(x, y, 0, 0));
     return true;
 }
@@ -53,7 +56,7 @@ bool attachOverlay(QWindow *window)
                                            | LayerWindow::AnchorLeft | LayerWindow::AnchorRight));
     layer->setExclusiveZone(-1);
     layer->setKeyboardInteractivity(LayerWindow::KeyboardInteractivityExclusive);
-    layer->setCloseOnDismissed(false);
+    layer->setCloseOnDismissed(true);  // arrives as a close event and cancels the capture
     return true;
 }
 

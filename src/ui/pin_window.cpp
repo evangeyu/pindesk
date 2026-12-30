@@ -5,6 +5,7 @@
 #include "platform/window_backend.h"
 
 #include <QActionGroup>
+#include <QCloseEvent>
 #include <QContextMenuEvent>
 #include <QGuiApplication>
 #include <QKeyEvent>
@@ -88,6 +89,31 @@ PinPicture pictureOf(const PinState &s, const CompactLayout &layout, const QSize
     return {s.image, s.compact ? layout.sourcePx : QRectF(QPointF(0, 0), QSizeF(s.image.size())), view,
             translucent ? s.opacity : 1.0, s.compact};
 }
+
+// A smooth transform looks at four neighbouring pixels only. Below half size it skips the ones
+// in between and small text falls apart, so there the picture is averaged down once and that
+// copy is drawn. `cache` belongs to the pin; any change of size makes a new copy.
+template<typename Reduced>
+PinPicture reduced(PinPicture picture, double dpr, Reduced *cache)
+{
+    const double ratio = picture.source.width() > 0 ? picture.view.width() * dpr / picture.source.width() : 1.0;
+    const QRect part = picture.source.toAlignedRect().intersected(picture.image.rect());
+    if (ratio >= 0.5 || part.isEmpty()) {
+        *cache = {};
+        return picture;
+    }
+    const QSize size(std::max(1, int(std::lround(part.width() * ratio))), std::max(1, int(std::lround(part.height() * ratio))));
+    if (cache->of != picture.image.cacheKey() || cache->part != part || cache->image.size() != size) {
+        const QImage whole = part == picture.image.rect() ? picture.image : picture.image.copy(part);
+        *cache = {whole.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation), picture.image.cacheKey(), part};
+    }
+    const double sx = double(size.width()) / part.width();
+    const double sy = double(size.height()) / part.height();
+    picture.source = QRectF((picture.source.x() - part.x()) * sx, (picture.source.y() - part.y()) * sy,
+                            picture.source.width() * sx, picture.source.height() * sy);
+    picture.image = cache->image;
+    return picture;
+}
 }  // namespace
 
 PinWindow::PinWindow(PinManager *pins, const QUuid &id, WindowBackend *backend, QScreen *screen)
@@ -151,8 +177,10 @@ void PinWindow::applyGeometry()
 
 void PinWindow::setWanted(bool visible)
 {
-    if (!visible)
+    if (!visible) {
         finishDrag(true);
+        closeMenu();
+    }
     m_wanted = visible;
     const bool show = m_wanted && (!m_concealed || m_backend->concealByTransparency());
     if (show != isVisible())
@@ -163,16 +191,35 @@ void PinWindow::setConcealed(bool on)
 {
     if (m_concealed == on)
         return;
-    if (on)
+    if (on) {
         finishDrag(true);  // a pin in the hand is put down first, so that nothing of it is captured
+        closeMenu();
+    }
     m_concealed = on;
     if (m_backend->concealByTransparency()) {
-        // Stay mapped and paint nothing: no close animation can end up in the frame.
+        // Stay mapped and paint nothing: no close animation can end up in the frame. What
+        // cannot be seen must not catch clicks either, e.g. those meant for a dialog below.
+        if (QWindow *window = windowHandle())
+            window->setFlag(Qt::WindowTransparentForInput, on);
         if (isVisible())
             repaint();
     } else {
         setWanted(m_wanted);
     }
+}
+
+void PinWindow::closeEvent(QCloseEvent *event)
+{
+    event->accept();  // refusing would also keep the whole program from ending
+    finishDrag(true);
+    closeMenu();
+    emit closedByDesktop(m_id);
+}
+
+void PinWindow::closeMenu()
+{
+    if (m_menu)
+        m_menu->close();
 }
 
 void PinWindow::flash()
@@ -220,7 +267,8 @@ void PinWindow::paintEvent(QPaintEvent *)
     const PinState *s = state();
     if (m_concealed || m_ghostPainted || !s || s->image.isNull())
         return;
-    drawPicture(p, pictureOf(*s, m_layout, m_viewSize, m_backend->concealByTransparency()), devicePixelRatioF());
+    drawPicture(p, reduced(pictureOf(*s, m_layout, m_viewSize, m_backend->concealByTransparency()), devicePixelRatioF(), &m_reduced),
+                devicePixelRatioF());
 
     p.setBrush(Qt::NoBrush);
     const QRectF border = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
@@ -375,7 +423,7 @@ void PinWindow::updateGhost()
     // ghost. The previous picture stays until the new one is on screen.
     if (m_ghost)
         m_oldGhosts.append(m_ghost);
-    auto *ghost = new PinGhost(pictureOf(*s, m_layout, m_viewSize, true), size());
+    auto *ghost = new PinGhost(reduced(pictureOf(*s, m_layout, m_viewSize, true), devicePixelRatioF(), &m_reduced), size());
     ghost->firstPainted = [this, self = QPointer<PinWindow>(this), ghost] {
         // The ghost may linger for a moment after this window has gone.
         if (!self || m_ghost != ghost)
@@ -623,15 +671,17 @@ void PinWindow::showMenu(const QPoint &globalPos, const QPointF &local)
     const PinState *s = state();
     if (!s)
         return;
-    QMenu menu(this);
-    QAction *copy = menu.addAction(QStringLiteral("复制\tCtrl+C"));
-    QAction *copyClose = menu.addAction(QStringLiteral("复制并关闭"));
-    QAction *save = menu.addAction(QStringLiteral("另存为…\tCtrl+S"));
-    menu.addSeparator();
-    QAction *compact = menu.addAction(s->compact ? QStringLiteral("展开\t双击") : QStringLiteral("收起到这一处\t双击"));
-    QAction *reset = menu.addAction(QStringLiteral("还原大小\tCtrl+0"));
+    // On the heap and watched: while the menu is open, a shortcut or a command may close this pin.
+    auto *menu = new QMenu(this);
+    m_menu = menu;
+    QAction *copy = menu->addAction(QStringLiteral("复制\tCtrl+C"));
+    QAction *copyClose = menu->addAction(QStringLiteral("复制并关闭"));
+    QAction *save = menu->addAction(QStringLiteral("另存为…\tCtrl+S"));
+    menu->addSeparator();
+    QAction *compact = menu->addAction(s->compact ? QStringLiteral("展开\t双击") : QStringLiteral("收起到这一处\t双击"));
+    QAction *reset = menu->addAction(QStringLiteral("还原大小\tCtrl+0"));
     reset->setEnabled(!s->compact && std::abs(s->zoom - 1.0) > 1e-9);
-    QMenu *opacity = menu.addMenu(QStringLiteral("透明度"));
+    QMenu *opacity = menu->addMenu(QStringLiteral("透明度"));
     const int levels[] = {100, 85, 70, 50, 30};
     QList<QAction *> opacityActions;
     for (int level : levels) {
@@ -644,10 +694,10 @@ void PinWindow::showMenu(const QPoint &globalPos, const QPointF &local)
     QAction *beside = nullptr;
     QList<QAction *> screenActions;
     if (m_backend->canPosition()) {
-        beside = menu.addAction(QStringLiteral("移到旁边"));
+        beside = menu->addAction(QStringLiteral("移到旁边"));
         const QList<QScreen *> screens = QGuiApplication::screens();
         if (screens.size() > 1) {
-            QMenu *move = menu.addMenu(QStringLiteral("移到显示器"));
+            QMenu *move = menu->addMenu(QStringLiteral("移到显示器"));
             for (QScreen *screen : screens) {
                 QAction *a = move->addAction(screen->name());
                 a->setData(screen->name());
@@ -656,13 +706,17 @@ void PinWindow::showMenu(const QPoint &globalPos, const QPointF &local)
             }
         }
     }
-    menu.addSeparator();
-    QAction *hideAll = menu.addAction(QStringLiteral("隐藏全部贴图"));
-    QAction *close = menu.addAction(QStringLiteral("关闭\tEsc"));
+    menu->addSeparator();
+    QAction *hideAll = menu->addAction(QStringLiteral("隐藏全部贴图"));
+    QAction *close = menu->addAction(QStringLiteral("关闭\tEsc"));
 
     const QUuid id = m_id;
-    QAction *chosen = menu.exec(globalPos);
-    if (!chosen)
+    const QPointer<PinWindow> self(this);
+    QAction *chosen = menu->exec(globalPos);
+    if (!self)
+        return;  // the menu went with it
+    menu->deleteLater();
+    if (!chosen || !state())
         return;
     if (chosen == copy) {
         emit copyRequested(id, false);

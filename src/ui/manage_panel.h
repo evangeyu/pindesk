@@ -6,7 +6,10 @@
 
 #include "core/pin_manager.h"
 
+#include <QHash>
+#include <QPixmap>
 #include <QPointer>
+#include <QUuid>
 #include <QWidget>
 
 class QLabel;
@@ -23,7 +26,7 @@ public:
 
     void setStatusText(const QString &text);
     void requestPasteWhenActive();  // read the clipboard once this window has focus
-    void refresh();
+    void refresh();  // merges the calls of one round; a hidden window waits until it is shown
 
 signals:
     void captureRequested();
@@ -39,10 +42,13 @@ signals:
 
 protected:
     void changeEvent(QEvent *event) override;
+    void showEvent(QShowEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
 
 private:
     QUuid selectedId() const;
+    void rebuild();
+    QPixmap thumbnail(const QUuid &id, const QImage &image);
     void updateButtons();
 
     QPointer<PinManager> m_pins;
@@ -55,6 +61,12 @@ private:
     QPushButton *m_save = nullptr;
     QPushButton *m_close = nullptr;
     bool m_pastePending = false;
+    bool m_refreshPending = false;
+    struct Thumbnail {
+        qint64 of = 0;  // QImage::cacheKey() of the picture
+        QPixmap pixmap;
+    };
+    QHash<QUuid, Thumbnail> m_thumbnails;
 };
 
 }  // namespace pd

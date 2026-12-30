@@ -15,7 +15,7 @@ namespace pd {
 
 // Maps one edge of a selection to an image pixel boundary.
 // Intervals are left-closed and right-open: map both edges, then subtract.
-// Throws std::invalid_argument when the geometry cannot be mapped.
+// 0 when the geometry cannot be mapped (an empty view or image, a value that is not a number).
 int mapEdge(double edge, double origin, double span, int pixels);
 
 // `view` is where the whole image is drawn, in the same coordinates as `rect`.
@@ -44,5 +44,10 @@ QPointF expandTopLeft(const QPointF &compactTopLeft, const QSize &imagePx, const
 
 // Keeps at least `minVisible` units of the window inside `bounds` on each axis.
 QPoint clampTopLeft(const QPoint &topLeft, const QSize &size, const QRect &bounds, int minVisible);
+
+// Where a window goes when its screen changes from one size to another: the same relative
+// place. One that was entirely on the screen stays so if it still fits; any other keeps at
+// least `minVisible` units on it.
+QPoint carryOver(const QPoint &topLeft, const QSize &size, const QSize &from, const QSize &to, int minVisible);
 
 }  // namespace pd

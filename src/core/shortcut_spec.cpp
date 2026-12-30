@@ -85,4 +85,14 @@ QString xdgTrigger(const QString &portableKeys)
     return out.join(QLatin1Char('+'));
 }
 
+QString hotkeyReport(const QList<HotkeyResult> &results)
+{
+    QStringList parts;
+    for (const HotkeyResult &result : results) {
+        parts.append(result.error.isEmpty() ? QStringLiteral("%1 %2").arg(result.description, result.keys)
+                                            : QStringLiteral("%1 没有注册（%2）").arg(result.description, result.error));
+    }
+    return QStringLiteral("全局热键：") + parts.join(QStringLiteral("；"));
+}
+
 }  // namespace pd

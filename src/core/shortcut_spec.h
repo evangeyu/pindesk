@@ -22,4 +22,12 @@ QList<ShortcutAction> defaultShortcutActions();
 // key with optional modifiers.
 QString xdgTrigger(const QString &portableKeys);
 
+// One key the program asked the system for (Windows), and what came of it.
+struct HotkeyResult {
+    QString description;
+    QString keys;
+    QString error;  // empty: registered
+};
+QString hotkeyReport(const QList<HotkeyResult> &results);
+
 }  // namespace pd

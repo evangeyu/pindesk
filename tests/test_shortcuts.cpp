@@ -57,6 +57,13 @@ private slots:
         QVERIFY(ids.contains(QStringLiteral("capture")));
         QVERIFY(ids.contains(QStringLiteral("toggle")));
     }
+
+    void hotkeyReportTellsWhatIsReallyRegistered()
+    {
+        QCOMPARE(hotkeyReport({{QStringLiteral("截图"), QStringLiteral("Ctrl+1"), {}},
+                               {QStringLiteral("显隐"), QStringLiteral("Ctrl+2"), QStringLiteral("Ctrl+2 已被其他程序占用")}}),
+                 QStringLiteral("全局热键：截图 Ctrl+1；显隐 没有注册（Ctrl+2 已被其他程序占用）"));
+    }
 };
 
 QTEST_APPLESS_MAIN(TestShortcuts)

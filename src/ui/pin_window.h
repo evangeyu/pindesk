@@ -14,6 +14,8 @@
 
 class QScreen;
 
+class QMenu;
+
 namespace pd {
 
 class WindowBackend;
@@ -36,9 +38,11 @@ public:
     bool isConcealed() const { return m_concealed; }
     bool isShownToUser() const { return m_wanted && !m_concealed && isVisible(); }
     void flash();
+    void closeMenu();
 
 signals:
     void closeRequested(const QUuid &id);
+    void closedByDesktop(const QUuid &id);  // Alt+F4, a task bar, its screen went away; the window is gone already
     void copyRequested(const QUuid &id, bool closeAfter);
     void saveRequested(const QUuid &id);
     // dropped: the user carried the pin there, so its new view needs no attention mark.
@@ -57,6 +61,7 @@ protected:
     void contextMenuEvent(QContextMenuEvent *event) override;
     void enterEvent(QEnterEvent *event) override;
     void leaveEvent(QEvent *event) override;
+    void closeEvent(QCloseEvent *event) override;
 
 private:
     const PinState *state() const { return m_pins ? m_pins->find(m_id) : nullptr; }
@@ -80,8 +85,15 @@ private:
     QUuid m_id;
     WindowBackend *m_backend;
     QPointer<QScreen> m_screen;
+    QPointer<QMenu> m_menu;
     QSizeF m_viewSize;               // exact logical size of the drawn image
     CompactLayout m_layout;
+    struct Reduced {
+        QImage image;
+        qint64 of = 0;  // QImage::cacheKey() of the picture it was made from
+        QRect part;     // ... and the part of it
+    };
+    Reduced m_reduced;               // what is drawn far below the picture's own size
     bool m_wanted = true;
     bool m_concealed = false;
     bool m_hover = false;

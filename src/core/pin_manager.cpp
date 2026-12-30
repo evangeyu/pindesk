@@ -89,6 +89,12 @@ void PinManager::setHiddenSet(const QSet<QUuid> &ids)
     emit visibilityChanged();
 }
 
+void PinManager::reveal(const QUuid &id)
+{
+    if (m_hidden.remove(id))
+        emit visibilityChanged();
+}
+
 qint64 PinManager::closedBytes() const
 {
     qint64 sum = 0;

@@ -5,6 +5,7 @@
 #include "core/geometry.h"
 #include "core/placement.h"
 #include "platform/platform.h"
+#include "storage/image_files.h"
 #include "ui/manage_panel.h"
 #include "ui/pin_window.h"
 #include "ui/selection_overlay.h"
@@ -21,6 +22,7 @@
 #include <QDBusConnectionInterface>
 #endif
 
+#include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QCursor>
@@ -28,8 +30,6 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QImageReader>
-#include <QImageWriter>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMenu>
@@ -48,6 +48,8 @@ namespace pd {
 namespace {
 
 constexpr int kCaptureTimeoutMs = 6 * 60 * 1000;
+constexpr int kSaveDelayMs = 500;            // merges a burst of moves and zooms into one write
+constexpr int kDesktopCloseSaveMs = 20000;   // see onPinClosedByDesktop()
 constexpr int kMenuSettleMs = 250;  // a closing menu or panel may still be fading out
 
 QIcon makeIcon()
@@ -87,6 +89,32 @@ QString stageName(int stage)
 
 }  // namespace
 
+// Dialogs are ordinary windows, and pins stay above those: while one is open the pins step
+// aside, the way they do for a capture.
+class Controller::PinsAside
+{
+public:
+    explicit PinsAside(Controller *controller) : m_controller(controller)
+    {
+        ++m_controller->m_dialogs;
+        update();
+    }
+    ~PinsAside()
+    {
+        --m_controller->m_dialogs;
+        update();
+    }
+    Q_DISABLE_COPY_MOVE(PinsAside)
+
+private:
+    void update()
+    {
+        if (m_controller->m_stage == Stage::Idle)
+            m_controller->setPinsConcealed(m_controller->m_dialogs > 0);
+    }
+    Controller *m_controller;
+};
+
 Controller::Controller(QObject *parent) : QObject(parent), m_pins(new PinManager(this))
 {
     qRegisterMetaType<pd::CaptureResult>();
@@ -99,6 +127,11 @@ Controller::Controller(QObject *parent) : QObject(parent), m_pins(new PinManager
         connect(backend, &CaptureBackend::finished, this, &Controller::onCaptureFinished);
 
     m_store = std::make_unique<SessionStore>(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
+    connect(m_store.get(), &SessionStore::problemChanged, this, [this](const QString &problem) {
+        if (!problem.isEmpty())
+            notify(problem, true);
+        refreshPanelStatus();
+    });
 
     connect(m_pins, &PinManager::added, this, [this](const QUuid &id) {
         createWindow(id, true);
@@ -118,7 +151,6 @@ Controller::Controller(QObject *parent) : QObject(parent), m_pins(new PinManager
     });
 
     m_saveTimer.setSingleShot(true);
-    m_saveTimer.setInterval(500);  // merges a burst of moves and zooms into one write
     connect(&m_saveTimer, &QTimer::timeout, this, &Controller::saveNow);
 
     m_guard.setSingleShot(true);
@@ -127,7 +159,21 @@ Controller::Controller(QObject *parent) : QObject(parent), m_pins(new PinManager
             endCapture(QStringLiteral("截图超时，已取消"), true);
     });
 
-    connect(qGuiApp, &QGuiApplication::screenRemoved, this, &Controller::onScreenRemoved);
+    // A change of the layout arrives as a burst of signals.
+    m_layoutTimer.setSingleShot(true);
+    m_layoutTimer.setInterval(300);
+    connect(&m_layoutTimer, &QTimer::timeout, this, [this] { arrangePins(); });
+    const QList<QScreen *> screens = QGuiApplication::screens();
+    for (QScreen *screen : screens)
+        watchScreen(screen);
+    connect(qGuiApp, &QGuiApplication::screenAdded, this, [this](QScreen *screen) {
+        watchScreen(screen);
+        onLayoutChanged();
+    });
+    connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this](QScreen *screen) {
+        arrangePins(screen);  // at once: the views on it cannot outlive it
+        onLayoutChanged();
+    });
 }
 
 Controller::~Controller()
@@ -163,6 +209,12 @@ bool Controller::beginCapture(const Mode &mode, int settleMs, QString *why)
         // A second trigger does not queue up behind the first.
         if (why)
             *why = QStringLiteral("正在截图，请先完成或取消");
+        return false;
+    }
+    if (m_dialogs > 0) {
+        // A modal dialog would keep every click and key from the selection windows.
+        if (why)
+            *why = QStringLiteral("请先关闭 PinDesk 打开着的对话框");
         return false;
     }
     m_mode = mode;
@@ -232,8 +284,10 @@ void Controller::onCaptureFinished(quint64 requestId, const CaptureResult &resul
     m_lastBackend = result.backend;
     m_captureNotes.append(result.notes);
     for (const ScreenFrame &frame : result.frames) {
-        if (frame.exact && frame.logicalSize.width() > 0)
-            m_screenScale.insert(frame.screenName, frame.image.width() / frame.logicalSize.width());
+        const QScreen *screen = screenByName(frame.screenName);
+        if (screen && frame.exact && frame.logicalSize.width() > 0)
+            m_screenScale.insert(frame.screenName, {frame.image.width() / frame.logicalSize.width(), screen->geometry().size(),
+                                                    screen->devicePixelRatio()});
     }
 
     if (!result.preselected.isNull()) {
@@ -327,7 +381,7 @@ void Controller::endCapture(const QString &message, bool warning)
     m_requestId = 0;
     m_stage = Stage::Idle;
     // Every way out of a round, success or not, restores the pins.
-    setPinsConcealed(false);
+    setPinsConcealed(m_dialogs > 0);
     if (m_panelWasVisible && m_panel) {
         m_panel->show();
         m_panelWasVisible = false;
@@ -401,10 +455,11 @@ double Controller::screenScale(QScreen *screen, bool *measured) const
     if (!screen)
         return 1.0;
     const auto known = m_screenScale.constFind(screen->name());
-    if (known != m_screenScale.constEnd()) {
+    if (known != m_screenScale.constEnd() && known->screenSize == screen->geometry().size()
+        && known->reported == screen->devicePixelRatio()) {
         if (measured)
             *measured = true;
-        return known.value();
+        return known->scale;
     }
     return screen->devicePixelRatio();
 }
@@ -438,29 +493,16 @@ void Controller::createWindow(const QUuid &id, bool flash)
     const PinState *s = m_pins->find(id);
     if (!s || m_windows.contains(id))
         return;
-    QScreen *screen = screenByName(s->screenName);
-    if (!screen) {
-        // The screen is gone (restored session, unplugged monitor): keep the pin, move the view.
-        screen = preferredScreen();
-        if (!screen)
-            return;
-        const QSize target = screen->geometry().size();
-        const QSize old = s->screenSize;
-        const QSize size = pinWindowSize(*s);
-        QPoint pos = s->pos;
-        if (!old.isEmpty())
-            pos = QPoint(int(double(pos.x()) * target.width() / old.width()), int(double(pos.y()) * target.height() / old.height()));
-        pos = clampTopLeft(pos, size, QRect(QPoint(0, 0), target), PinWindow::kMinVisible);
-        const QString name = screen->name();
-        m_pins->modify(id, [&](PinState &st) {
-            st.screenName = name;
-            st.pos = pos;
-            st.screenSize = target;
-        });
-    }
+    if (QScreen *screen = settle(id))
+        openView(id, screen, flash);
+    // Without any screen the pin stays in the model until one appears.
+}
 
+void Controller::openView(const QUuid &id, QScreen *screen, bool flash)
+{
     auto *window = new PinWindow(m_pins, id, m_windowBackend.get(), screen);
     connect(window, &PinWindow::closeRequested, this, [this](const QUuid &pin) { m_pins->close(pin); });
+    connect(window, &PinWindow::closedByDesktop, this, &Controller::onPinClosedByDesktop);
     connect(window, &PinWindow::copyRequested, this, &Controller::copyPin);
     connect(window, &PinWindow::saveRequested, this, &Controller::savePinInteractive);
     connect(window, &PinWindow::moveToScreenRequested, this, &Controller::movePinToScreen, Qt::QueuedConnection);
@@ -480,6 +522,7 @@ void Controller::createWindow(const QUuid &id, bool flash)
 void Controller::destroyWindow(const QUuid &id)
 {
     if (PinWindow *window = m_windows.take(id)) {
+        window->closeMenu();
         window->hide();
         window->deleteLater();
     }
@@ -510,16 +553,7 @@ bool Controller::savePinTo(const QUuid &id, const QString &path, QString *error)
             *error = QStringLiteral("没有这张贴图");
         return false;
     }
-    QString target = path;
-    if (QFileInfo(target).suffix().isEmpty())
-        target += QStringLiteral(".png");
-    QImageWriter writer(target);
-    if (!writer.write(s->image)) {
-        if (error)
-            *error = QStringLiteral("无法保存到 %1：%2").arg(target, writer.errorString());
-        return false;
-    }
-    return true;
+    return exportImage(s->image, path, error);
 }
 
 void Controller::savePinInteractive(const QUuid &id)
@@ -531,10 +565,21 @@ void Controller::savePinInteractive(const QUuid &id)
         dir = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
     const QString suggested = dir + QStringLiteral("/PinDesk-") + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))
         + QStringLiteral(".png");
-    const QString path = QFileDialog::getSaveFileName(nullptr, QStringLiteral("另存为"), suggested,
-                                                      QStringLiteral("PNG 图片 (*.png);;JPEG 图片 (*.jpg);;所有文件 (*)"));
-    if (path.isEmpty())
+    // The dialog adds the suffix itself, so it asks about the file that is really replaced.
+    const QString png = QStringLiteral("PNG 图片 (*.png)");
+    const QString jpeg = QStringLiteral("JPEG 图片 (*.jpg)");
+    QFileDialog dialog(nullptr, QStringLiteral("另存为"));
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setNameFilters({png, jpeg, QStringLiteral("所有文件 (*)")});
+    dialog.setDefaultSuffix(QStringLiteral("png"));
+    connect(&dialog, &QFileDialog::filterSelected, &dialog, [&dialog, jpeg](const QString &filter) {
+        dialog.setDefaultSuffix(filter == jpeg ? QStringLiteral("jpg") : QStringLiteral("png"));
+    });
+    dialog.selectFile(suggested);
+    const PinsAside aside(this);
+    if (dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty())
         return;
+    const QString path = dialog.selectedFiles().constFirst();
     QString error;
     if (savePinTo(id, path, &error))
         m_settings.setValue(QStringLiteral("export/lastDir"), QFileInfo(path).absolutePath());
@@ -577,39 +622,119 @@ void Controller::movePinBeside(const QUuid &id)
         window->applyGeometry();
 }
 
-void Controller::onScreenRemoved(QScreen *screen)
+// The window of a pin was closed from outside: Alt+F4, a task bar, a window list.
+void Controller::onPinClosedByDesktop(const QUuid &id)
 {
-    if (!screen)
-        return;
-    const QString gone = screen->name();
-    QScreen *fallback = nullptr;
+    if (m_quitting)
+        return;  // the whole program is ending; its pins were saved already
+    // A screen that goes away closes its layer surfaces too, and that may be heard of before
+    // Qt says that the screen is gone. Then the pin moves to another screen instead.
+    const QPointer<PinWindow> window(m_windows.value(id));
+    QTimer::singleShot(m_windowBackend->layerShell() ? 400 : 0, this, [this, id, window] {
+        if (m_quitting || !window || m_windows.value(id) != window)
+            return;
+        // Some desktops also close every window at the end of a session. That must not empty the
+        // saved session: what changed before is written now, the closing itself only when the
+        // program is still there a while later (or saves for another reason).
+        if (m_saveTimer.isActive() && m_saveTimer.interval() == kSaveDelayMs)
+            saveNow();
+        m_saveTimer.stop();
+        m_pins->close(id);
+        if (m_saveTimer.isActive())
+            m_saveTimer.start(kDesktopCloseSaveMs);
+    });
+}
+
+// ---------------------------------------------------------------------------------------
+// Screens
+//
+// A pin belongs to the place where the user left it. When that screen is missing or has become
+// smaller, the pin gets a substitute place and goes back as soon as its own one is available
+// again (a monitor that was switched off, a game that changed the resolution). Moving it by
+// hand in the meantime makes the new place its own.
+
+Controller::Place Controller::ownPlace(const QUuid &id) const
+{
+    const PinState *s = m_pins->find(id);
+    if (!s)
+        return {};
+    const auto displaced = m_displaced.constFind(id);
+    return displaced != m_displaced.constEnd() && displaced->now == placeOf(*s) ? displaced->own : placeOf(*s);
+}
+
+// Gives the pin a place that exists right now and returns its screen; null when there is none.
+QScreen *Controller::settle(const QUuid &id, const QScreen *gone)
+{
+    const PinState *s = m_pins->find(id);
+    if (!s)
+        return nullptr;
+    const Place own = ownPlace(id);
+    QScreen *screen = nullptr;
+    QScreen *substitute = nullptr;
     const QList<QScreen *> screens = QGuiApplication::screens();
     for (QScreen *candidate : screens) {
-        if (candidate != screen) {
-            fallback = candidate;
-            if (candidate == QGuiApplication::primaryScreen())
-                break;
-        }
-    }
-    for (const QUuid &id : m_pins->ids()) {
-        const PinState *s = m_pins->find(id);
-        if (!s || s->screenName != gone)
+        // Without any monitor Qt offers a nameless stand-in of no size.
+        if (candidate == gone || candidate->name().isEmpty() || candidate->geometry().isEmpty())
             continue;
-        destroyWindow(id);
-        if (!fallback)
-            continue;  // no screen left: the pin stays in the model until one appears
-        const QSize target = fallback->geometry().size();
-        const QSize old = s->screenSize.isEmpty() ? target : s->screenSize;
-        QPoint pos(int(double(s->pos.x()) * target.width() / old.width()), int(double(s->pos.y()) * target.height() / old.height()));
-        pos = clampTopLeft(pos, pinWindowSize(*s), QRect(QPoint(0, 0), target), PinWindow::kMinVisible);
-        const QString name = fallback->name();
-        m_pins->modify(id, [&](PinState &st) {
-            st.screenName = name;
-            st.pos = pos;
-            st.screenSize = target;
-        });
-        createWindow(id, false);
+        if (candidate->name() == own.screenName)
+            screen = candidate;
+        if (!substitute || candidate == QGuiApplication::primaryScreen())
+            substitute = candidate;
     }
+    if (!screen)
+        screen = substitute;
+    if (!screen)
+        return nullptr;
+
+    const QSize size = screen->geometry().size();
+    const Place next{screen->name(), carryOver(own.pos, pinWindowSize(*s), own.screenSize, size, PinWindow::kMinVisible), size};
+    if (next == own)
+        m_displaced.remove(id);
+    else
+        m_displaced.insert(id, {own, next});
+    if (!(next == placeOf(*s))) {
+        m_pins->modify(id, [&](PinState &st) {
+            st.screenName = next.screenName;
+            st.pos = next.pos;
+            st.screenSize = next.screenSize;
+        });
+    }
+    return screen;
+}
+
+void Controller::arrangePins(const QScreen *gone)
+{
+    for (const QUuid &id : m_pins->ids()) {
+        PinWindow *window = m_windows.value(id);
+        if (!m_windowBackend->canPosition()) {
+            // The desktop places these windows, also when a screen comes or goes.
+            if (!window)
+                createWindow(id, false);
+            continue;
+        }
+        QScreen *screen = settle(id, gone);
+        if (window && (!screen || window->pinScreen() != screen)) {
+            destroyWindow(id);  // a layer surface cannot change outputs
+            window = nullptr;
+        }
+        if (window)
+            window->applyGeometry();
+        else if (screen)
+            openView(id, screen, false);
+    }
+}
+
+void Controller::watchScreen(QScreen *screen)
+{
+    connect(screen, &QScreen::geometryChanged, this, &Controller::onLayoutChanged);
+}
+
+void Controller::onLayoutChanged()
+{
+    // The frozen frames no longer match what is on the screens.
+    if (m_stage != Stage::Idle)
+        endCapture(QStringLiteral("显示器的布局变了，这次截图已取消"), true);
+    m_layoutTimer.start();
 }
 
 QUuid Controller::resolveTarget(const QString &target) const
@@ -627,13 +752,16 @@ bool Controller::pasteFromClipboard(QString *why)
 {
     const QClipboard *clipboard = QGuiApplication::clipboard();
     QImage image = clipboard->image();
+    QString error = QStringLiteral("剪贴板里没有图片");
     if (image.isNull()) {
         // A copied image file.
         if (const QMimeData *mime = clipboard->mimeData()) {
             const QList<QUrl> urls = mime->urls();
             for (const QUrl &url : urls) {
                 if (url.isLocalFile()) {
-                    image = QImageReader(url.toLocalFile()).read();
+                    QString reason;
+                    image = readImage(url.toLocalFile(), &reason);
+                    error = QStringLiteral("无法读取 %1：%2").arg(url.fileName(), reason);
                     if (!image.isNull())
                         break;
                 }
@@ -642,7 +770,7 @@ bool Controller::pasteFromClipboard(QString *why)
     }
     if (image.isNull()) {
         if (why)
-            *why = QStringLiteral("剪贴板里没有图片");
+            *why = error;
         return false;
     }
     addPinFromImage(image, preferredScreen());
@@ -654,12 +782,11 @@ int Controller::pinFiles(const QStringList &files, const QString &workingDirecto
     int count = 0;
     for (const QString &file : files) {
         const QString path = QDir(workingDirectory).absoluteFilePath(file);
-        QImageReader reader(path);
-        reader.setAutoTransform(true);
-        const QImage image = reader.read();
+        QString why;
+        const QImage image = readImage(path, &why);
         if (image.isNull()) {
             if (errors)
-                errors->append(QStringLiteral("%1：%2").arg(file, reader.errorString()));
+                errors->append(QStringLiteral("%1：%2").arg(file, why));
             continue;
         }
         addPinFromImage(image, preferredScreen());
@@ -679,7 +806,7 @@ bool Controller::restoreEnabled() const
 void Controller::scheduleSave()
 {
     if (restoreEnabled() && !m_skipSaveThisRun && !m_quitting)
-        m_saveTimer.start();
+        m_saveTimer.start(kSaveDelayMs);
 }
 
 void Controller::saveNow()
@@ -688,8 +815,15 @@ void Controller::saveNow()
         return;
     SessionStore::Snapshot snapshot;
     for (const QUuid &id : m_pins->ids()) {
-        if (const PinState *s = m_pins->find(id))
-            snapshot.pins.append(*s);
+        const PinState *s = m_pins->find(id);
+        if (!s)
+            continue;
+        PinState saved = *s;
+        const Place own = ownPlace(id);
+        saved.screenName = own.screenName;
+        saved.pos = own.pos;
+        saved.screenSize = own.screenSize;
+        snapshot.pins.append(saved);
     }
     snapshot.hidden = m_pins->hiddenSet();
     m_store->save(snapshot);
@@ -700,18 +834,67 @@ void Controller::restoreSession()
     if (!restoreEnabled())
         return;
     const SessionStore::LoadResult loaded = m_store->load();
-    for (const QString &warning : loaded.warnings)
-        notify(warning, true);
+    if (!loaded.warnings.isEmpty())
+        notify(loaded.warnings.join(QLatin1Char('\n')), true);
     // Only images and their final view state come back; no command is replayed.
     for (const PinState &state : loaded.snapshot.pins)
         m_pins->add(state);
     m_pins->setHiddenSet(loaded.snapshot.hidden);
 }
 
-void Controller::clearSession()
+bool Controller::clearSession(QString *message)
 {
     m_saveTimer.stop();
-    m_store->clear();
+    QString error;
+    const bool cleared = m_store->clear(&error);
+    *message = cleared ? QStringLiteral("已清除本程序保存的会话") : error;
+    if (restoreEnabled()) {
+        // Otherwise the next change, or quitting, would write the same pins back.
+        m_skipSaveThisRun = true;
+        if (m_skipAction)
+            m_skipAction->setChecked(true);
+        *message += QStringLiteral("。本次运行不再保存会话，下次启动后照常保存");
+    }
+    return cleared;
+}
+
+void Controller::clearSessionInteractive(QWidget *parent)
+{
+    QString text = QStringLiteral("删除本程序保存的会话？\n桌面上现有的贴图和你导出过的文件不受影响。");
+    if (restoreEnabled())
+        text += QStringLiteral("\n本次运行也不再保存会话：退出后，现在桌面上的贴图不会恢复。下次启动后照常保存。");
+    const PinsAside aside(this);
+    if (QMessageBox::question(parent, QStringLiteral("PinDesk"), text) != QMessageBox::Yes)
+        return;
+    QString message;
+    if (clearSession(&message))
+        notify(message);
+    else
+        QMessageBox::warning(parent, QStringLiteral("PinDesk"), message);
+}
+
+// Writes what is still pending; the answer says why pins would be lost by quitting now.
+QString Controller::saveBeforeQuit()
+{
+    if (!restoreEnabled() || m_skipSaveThisRun)
+        return {};
+    m_saveTimer.stop();
+    saveNow();
+    m_store->flush();
+    return m_pins->count() > 0 ? m_store->lastError() : QString();
+}
+
+void Controller::quitInteractive()
+{
+    if (const QString problem = saveBeforeQuit(); !problem.isEmpty()) {
+        const PinsAside aside(this);
+        const auto answer = QMessageBox::question(nullptr, QStringLiteral("PinDesk"),
+                                                  QStringLiteral("有贴图没有保存，退出后就找不回来了：\n%1\n\n仍然退出？").arg(problem),
+                                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (answer != QMessageBox::Yes)
+            return;
+    }
+    quit();
 }
 
 // ---------------------------------------------------------------------------------------
@@ -720,7 +903,9 @@ void Controller::clearSession()
 void Controller::notify(const QString &text, bool warning)
 {
     qInfo().noquote() << "pindesk:" << text;
-    if (m_tray && m_tray->isVisible())
+    if (m_trayPending)
+        m_earlyMessages.append(text);  // shown as soon as there is a tray icon
+    else if (m_tray && m_tray->isVisible())
         m_tray->showMessage(QStringLiteral("PinDesk"), text, warning ? QSystemTrayIcon::Warning : QSystemTrayIcon::Information, 6000);
 }
 
@@ -775,12 +960,16 @@ void Controller::buildTray()
                 notify(message, true);
         });
     }
-    QAction *skip = options->addAction(QStringLiteral("本次运行不保存会话"));
-    skip->setCheckable(true);
-    connect(skip, &QAction::toggled, this, [this](bool on) { m_skipSaveThisRun = on; });
-    options->addAction(QStringLiteral("清除本地会话"), this, &Controller::clearSession);
+    m_skipAction = options->addAction(QStringLiteral("本次运行不保存会话"));
+    m_skipAction->setCheckable(true);
+    connect(m_skipAction, &QAction::toggled, this, [this](bool on) {
+        m_skipSaveThisRun = on;
+        if (!on)
+            scheduleSave();
+    });
+    options->addAction(QStringLiteral("清除本地会话…"), this, [this] { clearSessionInteractive(nullptr); });
 
-    m_trayMenu->addAction(QStringLiteral("退出"), this, &Controller::quit);
+    m_trayMenu->addAction(QStringLiteral("退出"), this, &Controller::quitInteractive);
 
     createTrayIcon(0);
     updateTrayMenu();
@@ -804,6 +993,7 @@ void Controller::createTrayIcon(int attempt)
 #else
     Q_UNUSED(attempt);
 #endif
+    m_trayPending = false;
     if (QSystemTrayIcon::isSystemTrayAvailable()) {
         m_tray = new QSystemTrayIcon(makeIcon(), this);
         m_tray->setToolTip(QStringLiteral("PinDesk · 截图贴图"));
@@ -813,6 +1003,8 @@ void Controller::createTrayIcon(int attempt)
                 showPanel();
         });
         m_tray->show();
+        if (!m_earlyMessages.isEmpty())
+            m_tray->showMessage(QStringLiteral("PinDesk"), m_earlyMessages.join(QLatin1Char('\n')), QSystemTrayIcon::Warning, 6000);
     } else {
         // No tray here: the launcher and the management window remain the entry points.
         const QString note = QStringLiteral("这个桌面没有托盘，用 pindesk manage 打开管理窗口");
@@ -820,6 +1012,7 @@ void Controller::createTrayIcon(int attempt)
         if (attempt > 0)
             qInfo().noquote() << "pindesk:" << note;
     }
+    m_earlyMessages.clear();
 }
 
 void Controller::updateTrayMenu()
@@ -843,6 +1036,8 @@ void Controller::refreshPanelStatus()
         m_lastBackend.isEmpty() ? m_captureBackends.first()->name() + QStringLiteral("（尚未使用）") : m_lastBackend,
         m_windowBackend->name());
     text += QStringLiteral("\n快捷键：%1").arg(shortcutStatusText());
+    if (const QString problem = m_store->lastError(); !problem.isEmpty())
+        text += QStringLiteral("\n会话：%1").arg(problem);
     m_panel->setStatusText(text);
     m_panel->refresh();
 }
@@ -863,9 +1058,13 @@ void Controller::showPanel()
                 notify(why, true);
         });
         connect(m_panel, &ManagePanel::openFileRequested, this, [this] {
-            const QStringList files = QFileDialog::getOpenFileNames(
-                m_panel, QStringLiteral("选择图片"), QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
-                QStringLiteral("图片 (*.png *.jpg *.jpeg *.bmp *.webp *.gif);;所有文件 (*)"));
+            QStringList files;
+            {
+                const PinsAside aside(this);
+                files = QFileDialog::getOpenFileNames(
+                    m_panel, QStringLiteral("选择图片"), QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
+                    QStringLiteral("图片 (*.png *.jpg *.jpeg *.bmp *.webp *.gif);;所有文件 (*)"));
+            }
             QStringList errors;
             pinFiles(files, QDir::currentPath(), &errors);
             if (!errors.isEmpty())
@@ -877,18 +1076,13 @@ void Controller::showPanel()
         connect(m_panel, &ManagePanel::copyPinRequested, this, [this](const QUuid &id) { copyPin(id, false); });
         connect(m_panel, &ManagePanel::savePinRequested, this, &Controller::savePinInteractive);
         connect(m_panel, &ManagePanel::revealPinRequested, this, [this](const QUuid &id) {
+            m_pins->reveal(id);
             if (PinWindow *window = m_windows.value(id)) {
                 window->raise();
                 window->flash();
             }
         });
-        connect(m_panel, &ManagePanel::clearSessionRequested, this, [this] {
-            const auto answer = QMessageBox::question(
-                m_panel, QStringLiteral("PinDesk"),
-                QStringLiteral("删除本程序保存的会话？\n桌面上现有的贴图和你导出过的文件不受影响。"));
-            if (answer == QMessageBox::Yes)
-                clearSession();
-        });
+        connect(m_panel, &ManagePanel::clearSessionRequested, this, [this] { clearSessionInteractive(m_panel); });
     }
     refreshPanelStatus();
     m_panel->show();
@@ -914,13 +1108,16 @@ void Controller::setupHotkeys()
             m_pins->toggleAllHidden();
         }
     });
-    QString error;
-    if (!capture.isEmpty() && !m_hotkeys->registerHotkey(QStringLiteral("capture"), QKeySequence(capture), &error))
-        m_hotkeyNotes.append(error);
-    if (!toggle.isEmpty() && !m_hotkeys->registerHotkey(QStringLiteral("toggle"), QKeySequence(toggle), &error))
-        m_hotkeyNotes.append(error);
-    for (const QString &note : std::as_const(m_hotkeyNotes))
-        notify(note, true);
+    auto ask = [this](const QString &action, const QString &description, const QString &keys) {
+        if (keys.isEmpty())
+            return;
+        HotkeyResult result{description, keys, {}};
+        if (!m_hotkeys->registerHotkey(action, QKeySequence(keys), &result.error))
+            notify(result.error, true);
+        m_hotkeyResults.append(result);
+    };
+    ask(QStringLiteral("capture"), QStringLiteral("截图"), capture);
+    ask(QStringLiteral("toggle"), QStringLiteral("显隐"), toggle);
 #endif
 #ifdef Q_OS_LINUX
     // The desktop keeps the bindings: the defaults are only what it is asked for the first
@@ -994,7 +1191,9 @@ QString Controller::shortcutState() const
         return QStringLiteral("off");
     }
 #else
-    return m_hotkeys ? QStringLiteral("active") : QStringLiteral("off");
+    if (!m_hotkeys)
+        return QStringLiteral("off");
+    return m_hotkeys->registered().isEmpty() ? QStringLiteral("unavailable") : QStringLiteral("active");
 #endif
 }
 
@@ -1029,6 +1228,9 @@ QString Controller::shortcutStatusText() const
     default:
         break;
     }
+#else
+    if (m_hotkeys)
+        return hotkeyReport(m_hotkeyResults);
 #endif
     return platform::shortcutStatus();
 }
@@ -1140,6 +1342,8 @@ ipc::Reply Controller::execute(const Command &command, const QString &workingDir
         break;
     case Command::Kind::Quit:
         reply.out = QStringLiteral("正在退出");
+        if (const QString problem = saveBeforeQuit(); !problem.isEmpty())
+            reply.err = QStringLiteral("贴图没有保存：%1").arg(problem);
         QTimer::singleShot(0, this, &Controller::quit);
         break;
     case Command::Kind::List:
@@ -1185,10 +1389,16 @@ ipc::Reply Controller::execute(const Command &command, const QString &workingDir
     case Command::Kind::Doctor:
         reply.out = command.json ? QString::fromUtf8(QJsonDocument(doctorJson()).toJson(QJsonDocument::Indented)) : doctorText();
         break;
-    case Command::Kind::ClearSession:
-        clearSession();
-        reply.out = QStringLiteral("已清除本程序保存的会话");
+    case Command::Kind::ClearSession: {
+        QString message;
+        if (clearSession(&message)) {
+            reply.out = message;
+        } else {
+            reply.code = 1;
+            reply.err = message;
+        }
         break;
+    }
     case Command::Kind::Reload:
         reloadIntegration();
         break;
@@ -1319,9 +1529,11 @@ QJsonObject Controller::doctorJson() const
     root.insert(QStringLiteral("shortcutsJustBound"), justBound);
     root.insert(QStringLiteral("sessionRestore"), restoreEnabled());
     root.insert(QStringLiteral("sessionPath"), m_store->indexPath());
+    root.insert(QStringLiteral("sessionSkippedThisRun"), m_skipSaveThisRun);
+    root.insert(QStringLiteral("sessionProblem"), m_store->lastError());
     root.insert(QStringLiteral("desktopEntry"), platform::installedDesktopEntry());
     root.insert(QStringLiteral("autostart"), platform::autostartEnabled());
-    QStringList notes = m_startupNotes + m_hotkeyNotes;
+    QStringList notes = m_startupNotes;
     root.insert(QStringLiteral("notes"), QJsonArray::fromStringList(notes));
     return root;
 }
@@ -1371,7 +1583,12 @@ QString Controller::doctorText() const
         lines.append(QStringLiteral("登录时自动启动：%1").arg(d.value(QStringLiteral("autostart")).toBool() ? QStringLiteral("是") : QStringLiteral("否")));
     }
     lines.append(QStringLiteral("恢复未关闭的贴图：%1（%2）")
-                     .arg(restoreEnabled() ? QStringLiteral("开") : QStringLiteral("关"), m_store->indexPath()));
+                     .arg(!restoreEnabled()        ? QStringLiteral("关")
+                              : m_skipSaveThisRun ? QStringLiteral("开，但本次运行不保存")
+                                                  : QStringLiteral("开"),
+                          m_store->indexPath()));
+    if (const QString problem = m_store->lastError(); !problem.isEmpty())
+        lines.append(QStringLiteral("注意：%1").arg(problem));
     const QJsonArray notes = d.value(QStringLiteral("notes")).toArray();
     for (const QJsonValue &note : notes)
         lines.append(QStringLiteral("注意：%1").arg(note.toString()));

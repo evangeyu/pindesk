@@ -47,6 +47,13 @@ std::unique_ptr<LayerShellWindowBackend> LayerShellWindowBackend::tryCreate(QStr
             backend->m_library.unload();
             continue;
         }
+        // One trial on a window that is never shown. When it fails, ordinary windows are used.
+        QWindow trial;
+        trial.create();
+        if (!api->attachPin(&trial, 0, 0, true)) {
+            lastError = QStringLiteral("窗口不能成为层窗口");
+            break;
+        }
         backend->m_api = api;
         return backend;
     }

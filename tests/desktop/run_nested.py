@@ -312,6 +312,44 @@ class Bed:
             raise Failure("save failed: %s" % result.stderr)
         return read_ppm(path)
 
+    # --- the compositor's own view ----------------------------------------------------------
+    def windows(self, action=""):
+        """The program's windows as KWin knows them, through a KWin script. `action` is run for
+        each window `w`; `full` tells whether it covers its whole screen (a selection window)."""
+        import dbus
+        self.scripts = getattr(self, "scripts", 0) + 1
+        marker = "PINDESK-TEST-%d-%d" % (os.getpid(), self.scripts)
+        path = os.path.join(self.home, marker + ".js")
+        with open(path, "w") as f:
+            f.write("""const found = [];
+for (const w of workspace.windowList()) {
+    if (w.pid !== %d) continue;
+    const g = w.frameGeometry, c = w.clientGeometry, o = w.output.geometry;
+    const full = g.width >= o.width - 2 && g.height >= o.height - 2;
+    found.push({x: g.x, y: g.y, width: g.width, height: g.height, screen: w.output.name, full: full,
+                popup: w.popupWindow, caption: String(w.caption), clientX: c.x, clientY: c.y});
+    %s
+}
+console.warn("%s " + JSON.stringify(found));
+""" % (self.app.pid, action, marker))
+        bus = dbus.SessionBus()
+        # loadScript has two overloads: name the one that is meant.
+        number = int(bus.call_blocking("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", (path, marker)))
+        bus.call_blocking("org.kde.KWin", "/Scripting/Script%d" % number, "org.kde.kwin.Script", "run", "", ())
+
+        def report():
+            for line in open(os.path.join(self.home, "kwin.log"), errors="replace"):
+                if marker + " " in line:
+                    return (json.loads(line.split(marker + " ", 1)[1]),)
+            return None
+        answer = self.wait(report, "the KWin script")[0]
+        bus.call_blocking("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", (marker,))
+        return answer
+
+    def layout(self, *settings):
+        subprocess.run(["kscreen-doctor", *settings], capture_output=True, timeout=30)
+        time.sleep(1.5)
+
     # --- checks -----------------------------------------------------------------------
     def check(self, condition, message):
         if condition:
@@ -701,6 +739,175 @@ def scenario_drag_far(t):
     t.check(at["shown"] and (at["x"], at["y"]) == (450, 300), "afterwards it is where it was put down (%d,%d)" % (at["x"], at["y"]))
 
 
+def scenario_closed_by_desktop(t):
+    """Alt+F4, a task bar or a window list closes windows of the program behind its back."""
+    index = os.path.join(t.home, ".local/share/pindesk/pindesk/session/v1/index.json")
+    saved = lambda: len(json.load(open(index))["pins"])  # noqa: E731
+    t.begin_capture()
+    t.input.drag(100, 100, 400, 300)
+    t.wait_pins(1)
+    t.wait(lambda: os.path.exists(index) and saved() == 1, "the session to be saved")
+
+    # The selection windows.
+    t.begin_capture()
+    t.equal(sum(w["full"] for w in t.windows("if (full) w.closeWindow();")), 2, "two selection windows, both closed by the desktop")
+    t.wait_stage("idle", 3)
+    time.sleep(0.4)
+    t.check(t.pins()[0]["shown"], "the capture ended and the pin hidden for it is back")
+    t.begin_capture()
+    t.check(True, "a new capture can start right away")
+    t.cli("cancel")
+    t.wait_stage("idle")
+    time.sleep(0.4)
+
+    # A pin.
+    t.windows("if (!full) w.closeWindow();")
+    t.wait(lambda: not t.pins(), "the pin to be closed", 4)
+    t.equal(t.state()["closed"], 1, "a pin closed by the desktop can be brought back like any other")
+    time.sleep(1.2)
+    t.equal(saved(), 1, "the saved session still has it: the desktop closes windows like this at logout, too")
+    t.equal(t.cli("undo-close").returncode, 0, "undo-close")
+    pin = t.wait_pins(1)[0]
+    t.check(pin["shown"], "it is shown again")
+    time.sleep(0.8)
+    if t.doctor()["pinWindows"]["canPosition"]:
+        t.input.move(250, 200)
+        time.sleep(0.2)
+        t.input.scroll(-1)
+        time.sleep(0.5)
+        pin = t.pins()[0]
+        shown = [w for w in t.windows() if not w["full"]][0]
+        t.check(abs(shown["x"] - pin["x"]) <= 1 and abs(shown["y"] - pin["y"]) <= 1 and pin["x"] < 100,
+                "and it is where the program thinks it is, also after a zoom (%d,%d)" % (pin["x"], pin["y"]))
+
+    # A command closes the pin while its menu is open.
+    import fakeinput
+    where = [w for w in t.windows() if not w["full"]][0]
+    t.input.click(where["x"] + 60, where["y"] + 60, fakeinput.BTN_RIGHT)
+    time.sleep(0.6)
+    t.equal(sum(w["popup"] for w in t.windows()), 1, "the menu is open")
+    t.equal(t.cli("close", "1").returncode, 0, "the pin is closed by a command meanwhile")
+    time.sleep(0.6)
+    t.equal((len(t.pins()), len(t.windows())), (0, 0), "pin and menu are gone, the program is not")
+    t.stop_app()
+    t.equal(saved(), 0, "ending the program saves the present state")
+
+
+def scenario_screens_change(t):
+    """Screens change size, disappear and come back. A pin returns to where the user left it."""
+    import kwinshot
+
+    def visible_part(screen):
+        with_pins = kwinshot.screen(screen)
+        t.cli("toggle")
+        time.sleep(0.6)
+        without = kwinshot.screen(screen)
+        t.cli("toggle")
+        time.sleep(0.6)
+        rows = [y for y in range(with_pins.height)
+                if with_pins.data[y * with_pins.stride:(y + 1) * with_pins.stride] != without.data[y * without.stride:(y + 1) * without.stride]]
+        if not rows:
+            return (0, 0)
+        columns = [x for x in range(with_pins.width) if any(with_pins.rgb(x, y) != without.rgb(x, y) for y in rows[::7])]
+        return (max(columns) - min(columns) + 1 if columns else 0, rows[-1] - rows[0] + 1)
+
+    place = lambda p: (p["screen"], p["x"], p["y"])  # noqa: E731
+    index = os.path.join(t.home, ".local/share/pindesk/pindesk/session/v1/index.json")
+    try:
+        # A pin near the far corner of each screen.
+        t.begin_capture()
+        t.input.drag(S1_X + 600, 350, S1_X + 820, 500)
+        t.wait_pins(1)
+        t.input.move(640, 300)  # the lower part of the first screen cannot be entered from the lower second one
+        t.begin_capture()
+        t.input.drag(1000, 620, 1240, 780)
+        before = [place(p) for p in t.wait_pins(2)]
+        t.equal(before[1], (S0, 1000, 620), "second pin")
+
+        t.layout("output.1.scale.2")
+        first = t.pins()[1]
+        t.check(first["screen"] == S0 and first["x"] + first["width"] <= 640 and first["y"] + first["height"] <= 400
+                and first["x"] > 300 and first["y"] > 150,
+                "the first screen now has 640x400 units: the pin moved along and is entirely on it (%d,%d)" % (first["x"], first["y"]))
+        t.equal(visible_part(S0), (480, 320), "and it can be seen in full (device pixels)")
+        picture = os.path.join(t.home, "probe.ppm")
+        with open(picture, "wb") as f:
+            f.write(b"P6\n200 100\n255\n" + bytes([200, 60, 60]) * 20000)
+        t.cli("pin", picture)
+        opened = t.wait_pins(3)[2]
+        t.equal((opened["screen"], opened["width"]), (S0, 100), "a picture opened there now uses the present scale")
+        t.cli("close", "3")
+        t.wait_pins(2)
+        t.layout("output.1.scale.1")
+        t.equal(place(t.pins()[1]), before[1], "the old scale brings the pin back to its old place")
+
+        t.layout("output.2.disable")
+        pins = t.pins()
+        t.equal([p["screen"] for p in pins], [S0, S0], "a screen is gone: its pin moved to the other one")
+        t.check(all(p["shown"] for p in pins) and visible_part(S0)[0] > 0, "and is shown there")
+        time.sleep(0.8)
+        t.equal([p["screen"] for p in json.load(open(index))["pins"]], [S1, S0], "the saved session remembers where it belongs")
+        t.layout("output.2.enable", "output.2.scale.1.5", "output.2.position.%d,0" % S1_X)
+        t.equal([place(p) for p in t.pins()], before, "the screen is back and so is its pin")
+        t.check(visible_part(S1)[0] > 200, "it is shown there again")
+
+        # Moved by hand while its screen is away: that is its place from then on.
+        t.layout("output.2.disable")
+        pin = t.pins()[0]
+        t.input.drag(pin["x"] + 30, pin["y"] + 60, 200, 200, steps=10)
+        time.sleep(0.4)
+        t.layout("output.2.enable", "output.2.scale.1.5", "output.2.position.%d,0" % S1_X)
+        t.equal(place(t.pins()[0]), (S0, 170, 140), "a pin moved by hand in the meantime stays where it was put")
+
+        # In the middle of a selection.
+        t.begin_capture()
+        t.layout("output.1.scale.1.25")
+        t.equal(t.state()["stage"], "idle", "a change of the screens ends a running selection")
+        t.check(all(p["shown"] for p in t.pins()), "and the pins are back")
+    finally:
+        t.layout("output.1.enable", "output.1.scale.1", "output.2.enable", "output.2.scale.1.5", "output.2.position.%d,0" % S1_X)
+
+
+def scenario_manage_window(t):
+    """The manage window: one hidden pin is shown again, and dialogs are not covered by pins."""
+    import fakeinput
+    for x in (100, 700):
+        t.begin_capture()
+        t.input.drag(x, 100, x + 300, 300)
+        t.wait_pins(1 if x == 100 else 2)
+    t.cli("toggle")
+    t.wait(lambda: all(p["hidden"] for p in t.pins()), "the pins to be hidden")
+    t.cli("manage")
+    time.sleep(1.2)
+    panel = [w for w in t.windows() if "贴图管理" in w["caption"]][0]
+    item = (panel["clientX"] + 85, panel["clientY"] + 105)
+    t.input.click(*item, count=2)
+    time.sleep(0.6)
+    t.equal([p["hidden"] for p in t.pins()], [False, True], "a double click on a hidden pin shows this one and no other")
+    t.check(t.pins()[0]["shown"], "it is on the screen")
+
+    # Save the pin with the keyboard, with the pin right where the dialog appears.
+    t.cli("toggle")
+    time.sleep(0.4)
+    t.input.drag(250, 200, 640, 400, steps=10)
+    t.input.click(640, 400)
+    time.sleep(0.3)
+    t.input.tap(fakeinput.KEY_S, modifiers=(fakeinput.KEY_LEFTCTRL,))
+    dialog = t.wait(lambda: [w for w in t.windows() if w["caption"] and "贴图管理" not in w["caption"]], "the save dialog", 10)[0]
+    time.sleep(1.0)
+    t.check(not any(p["shown"] for p in t.pins()), "while the save dialog is open the pins step aside")
+    refused = t.cli("capture")
+    t.check(refused.returncode != 0 and "对话框" in refused.stderr, "no capture can start behind it: %s" % refused.stderr.strip())
+    # A click where the pin was belongs to the dialog; the invisible pin must not catch it.
+    t.input.click(640, 400)
+    t.input.tap(fakeinput.KEY_ESC)
+    t.wait(lambda: not [w for w in t.windows() if w["caption"] == dialog["caption"]], "Esc to reach the dialog", 5)
+    t.check(all(p["shown"] for p in t.pins()), "the pins are back when it is closed")
+    t.equal(t.cli("capture").returncode, 0, "after the dialog a capture can start again")
+    t.wait_stage("selecting")
+    t.cli("cancel")
+
+
 def scenario_plain_windows(t):
     d = t.doctor()
     t.check(not d["pinWindows"]["layerShell"], "ordinary windows in use")
@@ -803,6 +1010,41 @@ def scenario_portal_unknown(t):
     t.check(pins[0]["shown"], "and it is visible")
 
 
+def scenario_portal_files(t):
+    """The portal hands over its picture as a file. Only one it made for this request is removed."""
+    import kwinshot
+    pictures = os.path.join(t.home, "Pictures")
+    mode = os.path.join(t.home, "mock-portal-mode")
+    os.makedirs(pictures, exist_ok=True)
+    own = os.path.join(pictures, "my-own-picture.png")
+    with open(own, "wb") as f:
+        f.write(kwinshot.workspace().png())
+    time.sleep(0.1)
+    content = open(own, "rb").read()
+
+    t.begin_capture()
+    t.equal(os.listdir(pictures), ["my-own-picture.png"], "the picture made for the request is removed")
+    t.cli("cancel")
+    t.wait_stage("idle")
+    for kind, what in (("old", "a picture from before the request"), ("link", "a link to such a picture")):
+        open(mode, "w").write(kind)
+        t.begin_capture()
+        t.equal(len(t.state()["overlays"]), 2, "%s can be captured from" % what)
+        t.check(os.path.exists(own) and open(own, "rb").read() == content, "and stays where it is")
+        t.cli("cancel")
+        t.wait_stage("idle")
+    t.equal(len(os.listdir(pictures)), 2, "the link was not removed either")
+
+    open(mode, "w").write("garbage")
+    before = set(os.listdir(pictures))
+    t.cli("capture")
+    left = t.wait(lambda: set(os.listdir(pictures)) - before, "the portal to answer")
+    t.wait_stage("idle")
+    time.sleep(0.5)
+    t.check(all(os.path.exists(os.path.join(pictures, name)) for name in left), "a file that cannot be read is not removed")
+    t.equal(len(t.pins()), 0, "and nothing was pinned")
+
+
 def scenario_session_restore(t):
     t.begin_capture()
     t.input.drag(S1_X + 100, 100, S1_X + 400, 300)
@@ -826,6 +1068,10 @@ def scenario_session_restore(t):
     t.equal(t.cli("clear-session").returncode, 0, "clear-session command")
     t.check(not os.path.exists(index), "session files removed")
     t.equal(len(t.pins()), 2, "pins on the desktop are not affected by clearing")
+    t.cli("toggle")  # a change that would normally be saved
+    time.sleep(1.0)
+    t.stop_app()
+    t.check(not os.path.exists(index), "and they are not written back by later changes or by quitting")
 
 
 def scenario_files(t):
@@ -1103,6 +1349,26 @@ def scenario_real_shortcuts(t):
     t.equal(t.cli("list").returncode, 3, "and the key starts nothing any more")
 
 
+def scenario_real_alt_f4(t):
+    """The real key, handled by KWin itself."""
+    import fakeinput
+    t.begin_capture()
+    t.input.drag(100, 100, 400, 300)
+    t.wait_pins(1)
+    t.begin_capture()
+    t.input.tap(fakeinput.KEY_F4, modifiers=(fakeinput.KEY_LEFTALT,))
+    t.wait_stage("idle", 4)
+    t.check(True, "Alt+F4 while selecting cancels the capture")
+    time.sleep(0.4)
+    t.check(t.pins()[0]["shown"], "and the pin is back")
+    t.input.click(250, 200)
+    time.sleep(0.3)
+    t.input.tap(fakeinput.KEY_F4, modifiers=(fakeinput.KEY_LEFTALT,))
+    t.wait(lambda: not t.pins(), "the pin to be closed", 4)
+    t.equal(t.state()["closed"], 1, "Alt+F4 on a pin closes it, and it can be brought back")
+    t.equal(len(t.windows()), 0, "nothing of it is left on the screen")
+
+
 PORTAL = {"PINDESK_CAPTURE_BACKEND": "portal"}
 NORMAL_SET = [
     # name, function, program environment, mock portal mode, settings
@@ -1113,10 +1379,15 @@ NORMAL_SET = [
     ("toggle-and-undo", scenario_toggle_and_undo, None, None, None),
     ("pin-interaction", scenario_pin_interaction, None, None, None),
     ("drag-far", scenario_drag_far, None, None, None),
+    ("closed-by-desktop", scenario_closed_by_desktop, None, None, "[session]\nrestore=true\n"),
+    ("closed-by-desktop-plain", scenario_closed_by_desktop, {"PINDESK_LAYER_SHELL": "0"}, None, "[session]\nrestore=true\n"),
+    ("screens-change", scenario_screens_change, None, None, "[session]\nrestore=true\n"),
+    ("manage-window", scenario_manage_window, None, None, None),
     ("plain-windows", scenario_plain_windows, {"PINDESK_LAYER_SHELL": "0"}, None, None),
     ("portal-split", scenario_portal_split, PORTAL, "workspace", None),
     ("portal-ambiguous", scenario_portal_ambiguous, PORTAL, "single", None),
     ("portal-unknown", scenario_portal_unknown, PORTAL, "odd", None),
+    ("portal-files", scenario_portal_files, PORTAL, "workspace", None),
     ("session-restore", scenario_session_restore, None, None, "[session]\nrestore=true\n"),
     ("files", scenario_files, None, None, None),
     ("shortcuts", scenario_shortcuts, None, None, None),
@@ -1129,6 +1400,7 @@ RESTRICTED_SET = [
 ]
 REAL_PORTAL_SET = [
     ("real-shortcuts", scenario_real_shortcuts, None, None, None),
+    ("real-alt-f4", scenario_real_alt_f4, None, None, None),
 ]
 
 

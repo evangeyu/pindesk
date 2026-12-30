@@ -5,6 +5,7 @@
 #include "platform/qt/qt_screen_capture.h"
 
 #include <QGuiApplication>
+#include <QSet>
 
 #ifdef Q_OS_LINUX
 #include "platform/linux/kwin_capture.h"
@@ -16,10 +17,23 @@
 #endif
 
 #if defined(PINDESK_HAVE_WAYLAND_CLIENT)
-// The two declarations this program needs from wayland-client-core.h.
+// What this program needs from wayland-client-core.h; only the runtime library is required.
 extern "C" {
 struct wl_display;
+struct wl_event_queue;
+struct wl_interface;
+struct wl_proxy;
+extern const struct wl_interface wl_registry_interface;
 int wl_display_roundtrip(struct wl_display *display);
+int wl_display_roundtrip_queue(struct wl_display *display, struct wl_event_queue *queue);
+struct wl_event_queue *wl_display_create_queue(struct wl_display *display);
+void wl_event_queue_destroy(struct wl_event_queue *queue);
+void *wl_proxy_create_wrapper(void *proxy);
+void wl_proxy_wrapper_destroy(void *wrapper);
+void wl_proxy_set_queue(struct wl_proxy *proxy, struct wl_event_queue *queue);
+struct wl_proxy *wl_proxy_marshal_constructor(struct wl_proxy *proxy, uint32_t opcode, const struct wl_interface *interface, ...);
+int wl_proxy_add_listener(struct wl_proxy *proxy, void (**implementation)(void), void *data);
+void wl_proxy_destroy(struct wl_proxy *proxy);
 }
 #endif
 
@@ -59,12 +73,56 @@ void installDisplaySync()
 }
 
 #ifdef Q_OS_LINUX
+#if defined(PINDESK_HAVE_WAYLAND_CLIENT) && QT_CONFIG(wayland)
+// Reads the list of protocols the compositor offers, on a queue of its own so that nothing of
+// Qt's is dispatched meanwhile. Empty when there is no Wayland connection.
+static QSet<QByteArray> waylandGlobals()
+{
+    QSet<QByteArray> globals;
+    auto *app = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+    wl_display *display = app ? app->display() : nullptr;
+    if (!display)
+        return globals;
+    struct Listener {
+        void (*global)(void *, wl_proxy *, uint32_t, const char *, uint32_t);
+        void (*globalRemove)(void *, wl_proxy *, uint32_t);
+    };
+    static Listener listener{
+        [](void *data, wl_proxy *, uint32_t, const char *interface, uint32_t) {
+            static_cast<QSet<QByteArray> *>(data)->insert(QByteArray(interface));
+        },
+        [](void *, wl_proxy *, uint32_t) {},
+    };
+    wl_event_queue *queue = wl_display_create_queue(display);
+    auto *wrapper = static_cast<wl_proxy *>(wl_proxy_create_wrapper(display));
+    wl_proxy_set_queue(wrapper, queue);
+    constexpr uint32_t getRegistry = 1;  // wl_display.get_registry
+    wl_proxy *registry = wl_proxy_marshal_constructor(wrapper, getRegistry, &wl_registry_interface, nullptr);
+    wl_proxy_wrapper_destroy(wrapper);
+    if (registry) {
+        wl_proxy_add_listener(registry, reinterpret_cast<void (**)(void)>(&listener), &globals);
+        wl_display_roundtrip_queue(display, queue);
+        wl_proxy_destroy(registry);
+    }
+    wl_event_queue_destroy(queue);
+    return globals;
+}
+#else
+static QSet<QByteArray> waylandGlobals()
+{
+    return {};
+}
+#endif
+
 static bool compositorHasLayerShell()
 {
     const QByteArray forced = qgetenv("PINDESK_LAYER_SHELL");
     if (!forced.isEmpty())
         return forced != "0";
-    // KWin is on the session bus under this name; the others are recognised by name.
+    if (const QSet<QByteArray> globals = waylandGlobals(); !globals.isEmpty())
+        return globals.contains("zwlr_layer_shell_v1");
+    // The compositor could not be asked. KWin is on the session bus under this name; the others
+    // are recognised by name.
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (bus.isConnected() && bus.interface() && bus.interface()->isServiceRegistered(QStringLiteral("org.kde.KWin")))
         return true;

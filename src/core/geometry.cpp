@@ -4,14 +4,13 @@
 
 #include <algorithm>
 #include <cmath>
-#include <stdexcept>
 
 namespace pd {
 
 int mapEdge(double edge, double origin, double span, int pixels)
 {
     if (!(span > 0) || pixels <= 0 || !std::isfinite(span) || !std::isfinite(edge) || !std::isfinite(origin))
-        throw std::invalid_argument("invalid image geometry");
+        return 0;  // called from event handlers, where an exception would end the program
     const auto fraction = std::clamp((edge - origin) / span, 0.0, 1.0);
     return static_cast<int>(std::lround(fraction * pixels));
 }
@@ -100,6 +99,18 @@ QPoint clampTopLeft(const QPoint &topLeft, const QSize &size, const QRect &bound
     const int maxY = bounds.top() + bounds.height() - visY;
     return QPoint(std::clamp(topLeft.x(), minX, std::max(minX, maxX)),
                   std::clamp(topLeft.y(), minY, std::max(minY, maxY)));
+}
+
+QPoint carryOver(const QPoint &topLeft, const QSize &size, const QSize &from, const QSize &to, int minVisible)
+{
+    if (from.isEmpty() || to.isEmpty() || from == to)
+        return topLeft;
+    const QPoint moved(int(std::lround(double(topLeft.x()) * to.width() / from.width())),
+                       int(std::lround(double(topLeft.y()) * to.height() / from.height())));
+    const bool wasWhole = QRect(QPoint(0, 0), from).contains(QRect(topLeft, size));
+    if (wasWhole && size.width() <= to.width() && size.height() <= to.height())
+        return QPoint(std::clamp(moved.x(), 0, to.width() - size.width()), std::clamp(moved.y(), 0, to.height() - size.height()));
+    return clampTopLeft(moved, size, QRect(QPoint(0, 0), to), minVisible);
 }
 
 }  // namespace pd

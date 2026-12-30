@@ -11,6 +11,9 @@ Screenshot: it answers like the system would, with images taken from the nested 
   single     an image of only the second screen
   odd        an image that matches no screen layout; an interactive request then returns
              a 300 x 200 region, as if the user had selected it in the system's own UI
+  old        like workspace, but the reply names a picture that was there before the request
+  link       like workspace, but the reply names a symbolic link to such a picture
+  garbage    a fresh file that is not an image
 
 Host registry and GlobalShortcuts: modelled on xdg-desktop-portal 1.20 with the KDE backend.
 An application can only register under a desktop id that has a launcher entry; bindings are
@@ -230,8 +233,17 @@ class Portal(dbus.service.Object):
                 folder = os.path.join(os.environ["HOME"], "Pictures")
                 os.makedirs(folder, exist_ok=True)
                 name = os.path.join(folder, "Screenshot_mock_%d_%d.png" % (int(time.time()), self.count))
-                with open(name, "wb") as f:
-                    f.write(shot.png())
+                if mode in ("old", "link"):
+                    earlier = os.path.join(folder, "my-own-picture.png")
+                    if not os.path.exists(earlier):
+                        raise RuntimeError("the test has to put %s there first" % earlier)
+                    if mode == "link":
+                        os.symlink(earlier, name)
+                    else:
+                        name = earlier
+                else:
+                    with open(name, "wb") as f:
+                        f.write(b"not an image" if mode == "garbage" else shot.png())
                 LOG.write("answer %dx%d %s\n" % (shot.width, shot.height, name))
                 request.Response(dbus.UInt32(0), dbus.Dictionary({"uri": "file://" + name}, signature="sv"))
             except Exception as error:  # pragma: no cover - reported to the test log

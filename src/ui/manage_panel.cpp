@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace pd {
@@ -94,7 +95,6 @@ ManagePanel::ManagePanel(PinManager *pins, QWidget *parent) : QWidget(parent), m
         connect(m_pins, &PinManager::removed, this, &ManagePanel::refresh);
         connect(m_pins, &PinManager::visibilityChanged, this, &ManagePanel::refresh);
     }
-    refresh();
 }
 
 void ManagePanel::setStatusText(const QString &text)
@@ -135,22 +135,47 @@ void ManagePanel::updateButtons()
 
 void ManagePanel::refresh()
 {
+    if (m_refreshPending || !isVisible())
+        return;
+    m_refreshPending = true;
+    QTimer::singleShot(0, this, [this] {
+        m_refreshPending = false;
+        rebuild();
+    });
+}
+
+void ManagePanel::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    rebuild();
+}
+
+QPixmap ManagePanel::thumbnail(const QUuid &id, const QImage &image)
+{
+    Thumbnail &known = m_thumbnails[id];
+    if (known.of != image.cacheKey())
+        known = {image.cacheKey(), QPixmap::fromImage(image.scaled(QSize(132, 88), Qt::KeepAspectRatio, Qt::SmoothTransformation))};
+    return known.pixmap;
+}
+
+void ManagePanel::rebuild()
+{
     if (!m_pins)
         return;
     const QUuid keep = selectedId();
     m_list->clear();
+    m_thumbnails.removeIf([this](const std::pair<const QUuid &, Thumbnail &> &entry) { return !m_pins->find(entry.first); });
     int index = 0;
     for (const QUuid &id : m_pins->ids()) {
         const PinState *s = m_pins->find(id);
         if (!s)
             continue;
         ++index;
-        // The list shows the whole image, also for a collapsed pin.
-        const QPixmap thumb = QPixmap::fromImage(s->image.scaled(QSize(132, 88), Qt::KeepAspectRatio, Qt::SmoothTransformation));
         QString label = QStringLiteral("%1 · %2×%3").arg(index).arg(s->image.width()).arg(s->image.height());
         if (m_pins->isUserHidden(id))
             label += QStringLiteral(" · 已隐藏");
-        auto *item = new QListWidgetItem(QIcon(thumb), label);
+        // The list shows the whole image, also for a collapsed pin.
+        auto *item = new QListWidgetItem(QIcon(thumbnail(id, s->image)), label);
         item->setData(Qt::UserRole, id.toString());
         m_list->addItem(item);
         if (id == keep)

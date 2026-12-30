@@ -1,13 +1,22 @@
 // SPDX-FileCopyrightText: 2026 喻斌强
 // SPDX-License-Identifier: MIT
 // Optional restore of unclosed pins: session/v1/index.json plus images/<uuid>.png
-// under the application's own data directory. Only the main process writes here.
+// under the application's own data directory.
+//
+// Two rules protect what is already there:
+// - One process writes at a time. The folder is locked for as long as a store uses it; a
+//   second process (another graphical session of the same user) keeps its pins in memory.
+// - Nothing is written or removed before the existing index has been read and understood,
+//   and only images this store loaded or wrote itself are ever cleaned up.
 #pragma once
 
 #include "core/pin_manager.h"
 
+#include <QJsonArray>
 #include <QList>
+#include <QLockFile>
 #include <QMutex>
+#include <QObject>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -17,48 +26,86 @@
 
 namespace pd {
 
-class SessionStore
+class SessionStore : public QObject
 {
+    Q_OBJECT
 public:
     static constexpr int kVersion = 1;
 
+    enum class Access {
+        Unopened,   // not read yet; load() or the first save() does it
+        Ready,      // locked by this store, index understood: saving works
+        Busy,       // another process has the folder; tried again at the next save
+        Protected,  // index damaged, unreadable or from a newer version: left untouched
+    };
     struct Snapshot {
         QList<PinState> pins;
         QSet<QUuid> hidden;
     };
     struct LoadResult {
         bool found = false;      // an index file exists
-        bool readOnly = false;   // written by a newer version: keep it, do not overwrite
         Snapshot snapshot;
-        QStringList warnings;    // skipped entries
+        QStringList warnings;    // entries that could not be restored
     };
 
-    explicit SessionStore(const QString &root);
-    ~SessionStore();
+    explicit SessionStore(const QString &root, QObject *parent = nullptr);
+    ~SessionStore() override;
 
     QString root() const { return m_root; }
     QString indexPath() const;
+    Access access() const { return m_access; }
 
     LoadResult load();
     // Queued on one worker thread: new images first, then the index (atomic replace),
-    // then images no longer referenced. Later calls supersede earlier ones.
+    // then images of closed pins. Later calls supersede earlier ones.
     void save(const Snapshot &snapshot);
-    // Removes this application's session files and invalidates queued writes.
-    void clear();
+    // Removes this application's session files, also protected ones, and invalidates queued
+    // writes. False when another process uses the folder or something could not be removed.
+    bool clear(QString *error = nullptr);
     void flush();  // waits for queued writes
+    // Why the pins are currently not (all) on disk; empty when everything is fine.
     QString lastError() const;
 
+    // Takes the folder without reading it. Used before the whole folder is deleted.
+    bool lock(QString *error = nullptr);
+    void unlock();
+
+signals:
+    // lastError() changed. Emitted from the worker thread as well: connect with a context object.
+    void problemChanged(const QString &problem);
+
 private:
-    void writeNow(const Snapshot &snapshot, quint64 generation);
+    struct Index {
+        enum class Status { Missing, Good, Bad } status = Status::Missing;
+        QJsonArray pins;
+        QJsonArray hidden;
+        QString problem;
+    };
+    // Index entries of pins that are not in memory; they are written back unchanged.
+    struct Kept {
+        QJsonArray pins;
+        QJsonArray hidden;
+    };
+
+    enum class Lock { Taken, Busy, Failed };
+    Lock acquire();
+    Index readIndex() const;
+    bool accept(const Index &index);
+    void writeNow(const Snapshot &snapshot, const Kept &kept, quint64 generation);
     void setError(const QString &error);
+    QString sessionDir() const;
+    QString imageDir() const;
+    QString imagePath(const QUuid &id) const;
 
     QString m_root;
+    QLockFile m_lock;
+    Access m_access = Access::Unopened;  // main thread only
+    Kept m_kept;                         // main thread only; the worker gets a copy
     QThreadPool m_pool;
     std::atomic<quint64> m_generation{0};
-    std::atomic<bool> m_readOnly{false};
     mutable QMutex m_mutex;
     QString m_lastError;
-    QSet<QUuid> m_written;  // images known to be on disk (worker thread only, plus load/clear under mutex)
+    QSet<QUuid> m_ours;  // images loaded or written by this store, i.e. the ones it may remove
 };
 
 }  // namespace pd
