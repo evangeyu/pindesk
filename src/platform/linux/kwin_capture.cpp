@@ -1,6 +1,8 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "platform/linux/kwin_capture.h"
+
+#include "core/i18n.h"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -104,7 +106,7 @@ void KWinScreenCapture::begin(quint64 requestId)
         Job &job = m_jobs[i];
         if (job.fd < 0) {
             job.replied = job.done = true;
-            job.error = QStringLiteral("无法创建接收缓冲");
+            job.error = i18n("Cannot create a buffer for the picture");
             continue;
         }
         QVariantMap options;
@@ -143,7 +145,7 @@ void KWinScreenCapture::onReply(quint64 generation, int index, QDBusPendingCallW
     if (job.meta.value(QStringLiteral("type")).toString() != QLatin1String("raw") || width <= 0 || height <= 0
         || width > 32768 || height > 32768 || stride < width || job.expected <= 0 || job.expected > kMaxBytes) {
         job.done = true;
-        job.error = QStringLiteral("KWin 返回了无法识别的图像描述");
+        job.error = i18n("KWin returned an image description that cannot be understood");
         finishIfDone();
         return;
     }
@@ -160,17 +162,17 @@ bool KWinScreenCapture::readFrame(Job &job)
     const qint64 stride = job.meta.value(QStringLiteral("stride")).toLongLong();
     const int formatValue = job.meta.value(QStringLiteral("format")).toInt();
     if (formatValue <= QImage::Format_Invalid || formatValue >= QImage::NImageFormats) {
-        job.error = QStringLiteral("KWin 返回了未知的像素格式 %1").arg(formatValue);
+        job.error = i18n("KWin returned the unknown pixel format %1").arg(formatValue);
         return false;
     }
     QImage image(width, height, QImage::Format(formatValue));
     if (image.isNull() || image.bytesPerLine() > stride) {
-        job.error = QStringLiteral("无法为 %1×%2 的画面分配内存").arg(width).arg(height);
+        job.error = i18n("Cannot allocate memory for a picture of %1×%2").arg(width).arg(height);
         return false;
     }
     void *map = ::mmap(nullptr, size_t(job.expected), PROT_READ, MAP_SHARED, job.fd, 0);
     if (map == MAP_FAILED) {
-        job.error = QStringLiteral("无法读取画面数据");
+        job.error = i18n("Cannot read the picture data");
         return false;
     }
     const auto *src = static_cast<const uchar *>(map);
@@ -201,7 +203,7 @@ void KWinScreenCapture::poll()
             job.done = true;
         } else if (job.sinceReply.elapsed() > kWriteTimeoutMs) {
             job.done = true;
-            job.error = QStringLiteral("画面数据不完整（收到 %1 / %2 字节）").arg(qint64(st.st_size)).arg(job.expected);
+            job.error = i18n("The picture data is incomplete (received %1 of %2 bytes)").arg(qint64(st.st_size)).arg(job.expected);
         } else {
             waiting = true;
         }
@@ -232,7 +234,7 @@ void KWinScreenCapture::finishIfDone()
             if (job.notAuthorized)
                 result.notAuthorized = true;
             else
-                result.notes.append(QStringLiteral("屏幕 %1 无法取图：%2").arg(job.screenName, job.error));
+                result.notes.append(i18n("Screen %1 could not be captured: %2").arg(job.screenName, job.error));
             continue;
         }
         ScreenFrame frame;
@@ -257,8 +259,8 @@ void KWinScreenCapture::finishIfDone()
     if (result.frames.isEmpty()) {
         result.status = CaptureResult::Status::Failed;
         result.error = result.notAuthorized
-            ? QStringLiteral("KWin 没有授权本程序直接取图")
-            : (firstError.isEmpty() ? QStringLiteral("没有任何屏幕可以取图") : firstError);
+            ? i18n("KWin has not allowed this program to capture directly")
+            : (firstError.isEmpty() ? i18n("No screen could be captured") : firstError);
     } else {
         result.status = CaptureResult::Status::Ok;
     }

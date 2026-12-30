@@ -1,9 +1,10 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // Wayland in general: xdg-desktop-portal Screenshot. The portal returns ONE image
 // for the whole desktop; it is cut into one frame per screen before anything is shown.
 #pragma once
 
+#include "core/i18n.h"
 #include "platform/capture_backend.h"
 
 #include <QDateTime>
@@ -24,7 +25,7 @@ public:
     ~PortalScreenCapture() override;
 
     QString id() const override { return QStringLiteral("portal"); }
-    QString name() const override { return QStringLiteral("Portal 整图按屏切分"); }
+    QString name() const override { return i18n("Portal, cut per screen"); }
     void begin(quint64 requestId) override;
     void cancel() override;
 

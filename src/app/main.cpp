@@ -1,9 +1,10 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // pindesk: capture a region of the screen and keep it on the desktop.
 #include "app/cli.h"
 #include "app/controller.h"
 #include "app/ipc.h"
+#include "core/i18n.h"
 #include "platform/platform.h"
 #include "storage/session_store.h"
 
@@ -181,7 +182,7 @@ bool startDaemonDetached(QString *error)
     if (!CreateProcessW(nullptr, wide.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, nullptr, nullptr, &si,
                         &pi)) {
         if (error)
-            *error = QStringLiteral("错误码 %1").arg(GetLastError());
+            *error = pd::i18n("error code %1").arg(GetLastError());
         return false;
     }
     CloseHandle(pi.hThread);
@@ -211,12 +212,12 @@ int runInstall(const pd::Command &command, const QString &cwd)
         errLine(message);
         return 1;
     }
-    outLine(QStringLiteral("已安装启动器条目：%1").arg(QDir::toNativeSeparators(pd::platform::desktopEntryPath())));
+    outLine(pd::i18n("Launcher entry installed: %1").arg(QDir::toNativeSeparators(pd::platform::desktopEntryPath())));
 
     int code = 0;
     if (command.noAutostart) {
         if (pd::platform::autostartEnabled())
-            outLine(QStringLiteral("登录时自动启动：保持已有设置（%1）").arg(pd::platform::autostartEntryPath()));
+            outLine(pd::i18n("Start at login: existing setting kept (%1)").arg(pd::platform::autostartEntryPath()));
     } else if (pd::platform::setAutostart(true, &message)) {
         outLine(message);
     } else {
@@ -227,7 +228,7 @@ int runInstall(const pd::Command &command, const QString &cwd)
     // A main process that is already running keeps its pins: it only looks again.
     const pd::ipc::Reply reload = pd::ipc::send({QStringLiteral("reload")}, cwd, 5000);
     if (reload.delivered && reload.code == 0) {
-        outLine(QStringLiteral("常驻进程已在运行，已让它重新读取授权和快捷键"));
+        outLine(pd::i18n("The background process is already running; it reads the permissions and shortcuts again"));
     } else {
         if (reload.delivered) {
             // An older build is running; it has to make room for this one.
@@ -236,7 +237,7 @@ int runInstall(const pd::Command &command, const QString &cwd)
         }
         QString startError;
         if (!startDaemonDetached(&startError)) {
-            errLine(QStringLiteral("无法启动常驻进程：%1").arg(startError));
+            errLine(pd::i18n("Cannot start the background process: %1").arg(startError));
             return 1;
         }
     }
@@ -252,20 +253,20 @@ int runInstall(const pd::Command &command, const QString &cwd)
         QThread::msleep(150);
     }
     if (doctor.isEmpty()) {
-        errLine(QStringLiteral("常驻进程没有应答，请直接运行 pindesk 查看原因"));
+        errLine(pd::i18n("The background process does not answer; run pindesk directly to see why"));
         return 1;
     }
     if (!reload.delivered || reload.code != 0)
         outLine(doctor.value(QStringLiteral("tray")).toBool()
-                    ? QStringLiteral("已启动常驻进程（托盘里有图标）")
-                    : QStringLiteral("已启动常驻进程（没有托盘图标，用 pindesk manage 打开管理窗口）"));
-    outLine(QStringLiteral("快捷键：%1").arg(doctor.value(QStringLiteral("shortcuts")).toString()));
+                    ? pd::i18n("Background process started (with an icon in the tray)")
+                    : pd::i18n("Background process started (no tray icon; open the management window with pindesk manage)"));
+    outLine(pd::i18n("Shortcuts: %1").arg(doctor.value(QStringLiteral("shortcuts")).toString()));
     const bool kde = doctor.value(QStringLiteral("desktop")).toString().contains(QLatin1String("KDE"), Qt::CaseInsensitive);
     if (kde && doctor.value(QStringLiteral("shortcutsJustBound")).toBool())
-        outLine(QStringLiteral("这是第一次注册：KDE 会打开一次快捷键设置页，可以在那里直接改键"));
+        outLine(pd::i18n("This is the first registration: KDE opens its shortcut settings once, where you can change the keys"));
     else if (doctor.value(QStringLiteral("shortcutState")).toString() == QLatin1String("starting"))
-        outLine(QStringLiteral("如果桌面弹出了全局快捷键确认窗口，在里面确认后即可生效"));
-    outLine(QStringLiteral("卸载：pindesk uninstall"));
+        outLine(pd::i18n("If the desktop shows a window to confirm the global shortcuts, they work after you confirm them there"));
+    outLine(pd::i18n("To uninstall: pindesk uninstall"));
     return code;
 }
 
@@ -277,13 +278,13 @@ int purge(const QString &dataDir)
 {
     int code = 0;
     const auto refuse = [](const QString &why) {
-        errLine(QStringLiteral("没有删除设置和保存的会话：%1").arg(why));
+        errLine(pd::i18n("The settings and the saved session were not deleted: %1").arg(why));
         return 1;
     };
     if (const QString why = pd::platform::savedSettingsProblem(); !why.isEmpty())
         return refuse(why);
     if (!dataDir.isEmpty() && pd::presenceOf(dataDir) == pd::Presence::Unknown)
-        return refuse(QStringLiteral("无法查看 %1，请检查它和上级目录的权限").arg(dataDir));
+        return refuse(pd::i18n("Cannot look at %1; check its permissions and those of the folder above it").arg(dataDir));
     const bool hasSettings = pd::platform::hasSavedSettings();
     const bool hasData = !dataDir.isEmpty() && pd::presenceOf(dataDir) == pd::Presence::There;
 
@@ -295,10 +296,10 @@ int purge(const QString &dataDir)
             return refuse(why);
         switch (store->clear(&why)) {
         case pd::SessionStore::Cleared::All:
-            outLine(QStringLiteral("已删除保存的会话：%1").arg(dataDir));
+            outLine(pd::i18n("Saved session deleted: %1").arg(dataDir));
             break;
         case pd::SessionStore::Cleared::Partly:
-            errLine(QStringLiteral("保存的会话没有删干净，%1").arg(why));
+            errLine(pd::i18n("The saved session was not deleted completely. %1").arg(why));
             code = 1;
             break;
         case pd::SessionStore::Cleared::Nothing:
@@ -309,13 +310,13 @@ int purge(const QString &dataDir)
         errLine(error);
         code = 1;
     } else if (hasSettings) {
-        outLine(QStringLiteral("已删除设置：%1").arg(pd::platform::settingsLocation()));
+        outLine(pd::i18n("Settings deleted: %1").arg(pd::platform::settingsLocation()));
     }
     if (hasData) {
         store->unlock();
         // From here on the folder may be in use again.
         if (!QDir().rmdir(dataDir) && QDir(dataDir).exists())
-            outLine(QStringLiteral("%1 里还有别的文件，没有动").arg(dataDir));
+            outLine(pd::i18n("%1 contains other files and was not touched").arg(dataDir));
         QDir().rmdir(QFileInfo(dataDir).absolutePath());
     }
     return code;
@@ -336,16 +337,16 @@ int runUninstall(const pd::Command &command, const QString &cwd)
             gone = probe.tryLock(0);
         }
         if (gone) {
-            outLine(QStringLiteral("已退出常驻进程"));
+            outLine(pd::i18n("The background process has ended"));
         } else {
-            errLine(QStringLiteral("常驻进程没有退出"));
+            errLine(pd::i18n("The background process did not end"));
             code = 1;
         }
     }
 
     QString message;
     if (pd::platform::setAutostart(false, &message)) {
-        if (!message.startsWith(QStringLiteral("没有")))
+        if (!message.isEmpty())  // empty: it was not set up
             outLine(message);
     } else {
         errLine(message);
@@ -369,7 +370,7 @@ int runUninstall(const pd::Command &command, const QString &cwd)
     if (command.purge) {
         code = qMax(code, purge(dataDir));
     } else if (pd::platform::hasSavedSettings() || QDir(dataDir).exists()) {
-        outLine(QStringLiteral("设置和保存的会话没有动（uninstall --purge 会一并删除）"));
+        outLine(pd::i18n("The settings and the saved session were not touched (uninstall --purge deletes them too)"));
     }
     return code;
 }
@@ -380,6 +381,8 @@ int main(int argc, char **argv)
 {
     attachParentConsoleIfNeeded();
     const QStringList arguments = commandLineArguments(argc, argv);
+    setIdentity();
+    pd::setLanguage(QSettings().value(QStringLiteral("ui/language")).toString());
     const pd::Command command = pd::parseCommand(arguments);
     const QString workingDirectory = QDir::currentPath();
 
@@ -392,10 +395,9 @@ int main(int argc, char **argv)
         return 0;
     }
     if (command.kind == pd::Command::Kind::Version) {
-        outLine(QStringLiteral("pindesk %1\nMIT License, Copyright (c) 2026 喻斌强").arg(QStringLiteral(PINDESK_VERSION)));
+        outLine(QStringLiteral("pindesk %1\nMIT License, Copyright (c) 2026 EvangeYu").arg(QStringLiteral(PINDESK_VERSION)));
         return 0;
     }
-    setIdentity();
 
     QLockFile lock(pd::ipc::lockFilePath());
     lock.setStaleLockTime(0);
@@ -439,17 +441,18 @@ int main(int argc, char **argv)
                 QThread::msleep(100);
             }
             if (!lock.isLocked()) {
-                errLine(QStringLiteral("另一个 pindesk 正在启动，但没有应答"));
+                errLine(pd::i18n("Another pindesk is starting but does not answer"));
                 return 1;
             }
         }
         const bool standalone = command.kind == pd::Command::Kind::Doctor || command.kind == pd::Command::Kind::ClearSession;
         if (!command.canStartMainProcess() && !standalone) {
-            errLine(QStringLiteral("pindesk 没有在运行"));
+            errLine(pd::i18n("pindesk is not running"));
             return 3;
         }
         if (!lock.isLocked() && !standalone) {
-            errLine(QStringLiteral("无法创建锁文件 %1，请检查它所在目录的权限").arg(QDir::toNativeSeparators(pd::ipc::lockFilePath())));
+            errLine(pd::i18n("Cannot create the lock file %1; check the permissions of its folder")
+                        .arg(QDir::toNativeSeparators(pd::ipc::lockFilePath())));
             return 1;
         }
     }
@@ -492,7 +495,7 @@ int main(int argc, char **argv)
     });
     QString error;
     if (!server.listen(&error)) {
-        errLine(QStringLiteral("无法建立进程间通信：%1").arg(error));
+        errLine(pd::i18n("Cannot set up communication between processes: %1").arg(error));
         return 1;
     }
 

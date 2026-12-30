@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // Where a new pin goes when it would cover an existing one, and where the management window goes
 // when it would hide a pin.

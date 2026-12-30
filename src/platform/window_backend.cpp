@@ -1,6 +1,8 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "platform/window_backend.h"
+
+#include "core/i18n.h"
 
 #include <QCoreApplication>
 #include <QGuiApplication>
@@ -38,10 +40,10 @@ PlainWindowBackend::PlainWindowBackend()
 QString PlainWindowBackend::name() const
 {
     if (!m_wayland)
-        return QStringLiteral("普通置顶窗口");
+        return i18n("Ordinary windows kept on top");
     const bool kde = qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains(QLatin1String("KDE"), Qt::CaseInsensitive);
-    return kde ? QStringLiteral("普通窗口（Wayland：位置由桌面安排，置顶需要 KWin 规则）")
-               : QStringLiteral("普通窗口（Wayland：位置由桌面安排，置顶需在窗口菜单里开启）");
+    return kde ? i18n("Ordinary windows (Wayland: placed by the desktop; staying on top needs the KWin rule)")
+               : i18n("Ordinary windows (Wayland: placed by the desktop; staying on top is switched on in the window menu)");
 }
 
 void PlainWindowBackend::preparePin(QWidget *pin, QScreen *screen, const QPoint &posInScreen)

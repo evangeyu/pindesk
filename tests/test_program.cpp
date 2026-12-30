@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // The program as a whole, driven through its command line: what happens to the user's files
 // when something goes wrong. Every test gets a home and a runtime folder of its own, no
@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QLockFile>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
@@ -37,6 +38,8 @@ public:
         write(QStringLiteral(".config/pindesk/pindesk.conf"), "[session]\nrestore=true\n[shortcuts]\nenabled=false\n");
         write(QStringLiteral("example.ppm"), "P6\n30 30\n255\n" + QByteArray("\x0a\x5a\x96").repeated(900));
     }
+
+    QString language = QStringLiteral("C.UTF-8");  // what the system is set to
 
     QString path(const QString &name) const { return m_dir.path() + QLatin1Char('/') + name; }
     QString data(const QString &name = {}) const { return path(QStringLiteral(".local/share/pindesk/pindesk")) + name; }
@@ -77,7 +80,7 @@ public:
         env.insert(QStringLiteral("DBUS_SESSION_BUS_ADDRESS"), QStringLiteral("unix:path=/nonexistent"));
         env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen"));
         env.insert(QStringLiteral("DISPLAY"), QStringLiteral(":%1").arg(display));
-        env.insert(QStringLiteral("LANG"), QStringLiteral("C.UTF-8"));
+        env.insert(QStringLiteral("LANG"), language);
         env.insert(QStringLiteral("PATH"), QStringLiteral("/usr/bin:/bin"));
         return env;
     }
@@ -123,6 +126,22 @@ class TestProgram : public QObject
 {
     Q_OBJECT
 private slots:
+    void theLanguageIsThatOfTheSystemUnlessItIsSet()
+    {
+        Home home;
+        const auto chinese = [&home](const QString &language, const QByteArray &settings) {
+            home.language = language;
+            home.write(QStringLiteral(".config/pindesk/pindesk.conf"), settings);
+            const Result help = home.cli({"--help"});
+            return help.code == 0 && help.out.contains(QRegularExpression(QStringLiteral("[\\x{4e00}-\\x{9fff}]")));
+        };
+        QVERIFY(!chinese("C.UTF-8", ""));
+        QVERIFY(!chinese("de_DE.UTF-8", ""));
+        QVERIFY(chinese("zh_CN.UTF-8", ""));
+        QVERIFY(chinese("en_US.UTF-8", "[ui]\nlanguage=zh_CN\n"));
+        QVERIFY(!chinese("zh_CN.UTF-8", "[ui]\nlanguage=en\n"));
+    }
+
     void aFailedExportKeepsTheOldFile()
     {
         Home home;
@@ -175,11 +194,11 @@ private slots:
 
         program = home.start();
         QVERIFY(program);
-        QVERIFY(home.cli({"doctor"}).out.contains(QStringLiteral("会话索引损坏")));
+        QVERIFY(home.cli({"doctor"}).out.contains(QStringLiteral("session index is damaged")));
         QCOMPARE(home.cli({"pin", "example.ppm"}).code, 0);
         const Result quit = home.cli({"quit"});
         QCOMPARE(quit.code, 0);
-        QVERIFY2(quit.err.contains(QStringLiteral("没有保存")), qPrintable(quit.err));
+        QVERIFY2(quit.err.contains(QStringLiteral("have not been saved")), qPrintable(quit.err));
         QVERIFY(program->waitForFinished(8000));
         QCOMPARE(home.images().size(), 1);
         QCOMPARE(home.read(home.index()), QByteArray("{broken"));
@@ -198,7 +217,7 @@ private slots:
         QVERIFY(program);
         const Result cleared = home.cli({"clear-session"});
         QCOMPARE(cleared.code, 0);
-        QVERIFY2(cleared.out.contains(QStringLiteral("本次运行不再保存")), qPrintable(cleared.out));
+        QVERIFY2(cleared.out.contains(QStringLiteral("not saved any more during this run")), qPrintable(cleared.out));
         QCOMPARE(home.cli({"pin", "example.ppm"}).code, 0);
         QTest::qWait(800);  // longer than the delay before a change is saved
         QVERIFY(home.stop(*program));
@@ -234,7 +253,7 @@ private slots:
         // While the other one is at it, nobody deletes the shared folder from under it.
         const Result refused = home.cli({"clear-session"}, 102);
         QCOMPARE(refused.code, 1);
-        QVERIFY(refused.err.contains(QStringLiteral("另一个 PinDesk")));
+        QVERIFY(refused.err.contains(QStringLiteral("Another PinDesk")));
         const Result standalone = home.cli({"clear-session"}, 103);
         QCOMPARE(standalone.code, 1);
         QCOMPARE(home.images().size(), 1);
@@ -290,7 +309,7 @@ private slots:
         QVERIFY(!settings.isEmpty());
         const Result refused = home.cli({"uninstall", "--purge"}, 102);
         QCOMPARE(refused.code, 1);
-        QVERIFY2(refused.err.contains(QStringLiteral("没有删除设置和保存的会话")), qPrintable(refused.err));
+        QVERIFY2(refused.err.contains(QStringLiteral("settings and the saved session were not deleted")), qPrintable(refused.err));
         QCOMPARE(home.images().size(), 1);
         QCOMPARE(home.read(".config/pindesk/pindesk.conf"), settings);  // both or neither
         QVERIFY(home.stop(*other, 101));
@@ -309,7 +328,7 @@ private slots:
         home.write(home.data("/mine.txt"), "keep");
         const Result result = home.cli({"uninstall", "--purge"});
         QCOMPARE(QDir(home.data()).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot), QStringList{"mine.txt"});
-        QVERIFY2(result.out.contains(QStringLiteral("还有别的文件")), qPrintable(result.out));
+        QVERIFY2(result.out.contains(QStringLiteral("contains other files")), qPrintable(result.out));
     }
 
     // Without seeing both the settings and the data nobody knows whether something would stay
@@ -386,7 +405,7 @@ private slots:
         const bool ended = program->waitForFinished(8000);
         QFile::setPermissions(folder, usual);
         QVERIFY(ended);
-        QVERIFY2(quit.err.contains(QStringLiteral("下次启动时可能又会出现")), qPrintable(quit.err));
+        QVERIFY2(quit.err.contains(QStringLiteral("may come back at the next start")), qPrintable(quit.err));
 
         // Closed and saved, there is nothing to say.
         program = home.start();
@@ -468,7 +487,7 @@ private slots:
         const bool stopped = program && home.stop(*program);
         QFile::setPermissions(folder, usual);
         QVERIFY(stopped);
-        QVERIFY2(report.contains(QStringLiteral("没有恢复")), qPrintable(report));
+        QVERIFY2(report.contains(QStringLiteral("was not restored")), qPrintable(report));
         program = home.start();
         QVERIFY(program);
         QCOMPARE(home.pins(), pins);

@@ -1,6 +1,8 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "platform/linux/layer_shell_backend.h"
+
+#include "core/i18n.h"
 
 #include <QCoreApplication>
 #include <QFileInfo>
@@ -35,7 +37,7 @@ std::unique_ptr<LayerShellWindowBackend> LayerShellWindowBackend::tryCreate(QStr
         candidates.append(installDir + QLatin1Char('/') + module);
 
     std::unique_ptr<LayerShellWindowBackend> backend(new LayerShellWindowBackend);
-    QString lastError = QStringLiteral("没有找到 %1").arg(module);
+    QString lastError = i18n("%1 was not found").arg(module);
     for (const QString &path : std::as_const(candidates)) {
         if (!QFileInfo::exists(path))
             continue;
@@ -47,7 +49,7 @@ std::unique_ptr<LayerShellWindowBackend> LayerShellWindowBackend::tryCreate(QStr
         const auto entry = reinterpret_cast<PinDeskLayerShellEntry>(backend->m_library.resolve(PINDESK_LAYER_SHELL_SYMBOL));
         const PinDeskLayerShellApi *api = entry ? entry() : nullptr;
         if (!api || api->abi != PINDESK_LAYER_SHELL_ABI) {
-            lastError = QStringLiteral("%1 的接口版本不匹配").arg(path);
+            lastError = i18n("the interface version of %1 does not match").arg(path);
             backend->m_library.unload();
             continue;
         }
@@ -55,7 +57,7 @@ std::unique_ptr<LayerShellWindowBackend> LayerShellWindowBackend::tryCreate(QStr
         QWindow trial;
         trial.create();
         if (!api->attach(&trial, 0, 0, PINDESK_LAYER_PASSIVE)) {
-            lastError = QStringLiteral("窗口不能成为层窗口");
+            lastError = i18n("the window cannot become a layer window");
             break;
         }
         backend->m_api = api;
@@ -74,7 +76,7 @@ void LayerShellWindowBackend::preparePin(QWidget *pin, QScreen *screen, const QP
         return;
     // Usable, but the desktop decides where it goes.
     m_pinRefused = true;
-    m_problem = QStringLiteral("有贴图没能成为层窗口：它的位置由桌面安排，也可能被别的窗口盖住");
+    m_problem = i18n("A pin could not become a layer window: the desktop decides where it is, and other windows may cover it");
 }
 
 bool LayerShellWindowBackend::preparePanel(QWidget *panel, QScreen *screen, const QPoint &posInScreen)
@@ -83,7 +85,7 @@ bool LayerShellWindowBackend::preparePanel(QWidget *panel, QScreen *screen, cons
     panel->setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
     if (attach(panel, screen, posInScreen, PINDESK_LAYER_PANEL))
         return true;
-    m_problem = QStringLiteral("管理窗口没能成为层窗口：它可能被贴图盖住");
+    m_problem = i18n("The management window could not become a layer window: pins may cover it");
     panel->setWindowFlags(usual);
     return m_plain.preparePanel(panel, screen, posInScreen);
 }
@@ -144,7 +146,7 @@ void LayerShellWindowBackend::prepareOverlay(QWidget *overlay, QScreen *screen)
     if (screen && window->screen() != screen)
         window->setScreen(screen);
     if (!m_api->attachOverlay(window)) {
-        m_problem = QStringLiteral("选区窗口没能成为层窗口，这次改用普通的全屏窗口");
+        m_problem = i18n("The selection window could not become a layer window; an ordinary full-screen window is used this time");
         overlay->setProperty(kRefused, true);
     }
 }

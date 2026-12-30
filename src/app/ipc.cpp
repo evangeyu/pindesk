@@ -1,6 +1,8 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "app/ipc.h"
+
+#include "core/i18n.h"
 
 #include <QDir>
 #include <QFile>
@@ -157,7 +159,8 @@ void Server::onConnection()
             Reply reply;
             if (request.value(QStringLiteral("v")).toInt() != kProtocolVersion) {
                 reply.code = 1;
-                reply.err = QStringLiteral("命令行程序和常驻进程的版本不一致，请先退出旧的常驻进程");
+                reply.err = i18n("The command line program and the background process are different versions; quit the old background "
+                                 "process first");
             } else if (m_handler) {
                 QStringList arguments;
                 const QJsonArray argv = request.value(QStringLiteral("argv")).toArray();

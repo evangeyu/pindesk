@@ -1,7 +1,8 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "platform/windows/win_hotkeys.h"
 
+#include "core/i18n.h"
 #include "core/shortcut_spec.h"
 #include "platform/platform.h"
 
@@ -104,14 +105,14 @@ bool WinHotkeys::registerHotkey(const QString &action, const QKeySequence &seque
     UINT modifiers = 0, vk = 0;
     if (!toNative(sequence, &modifiers, &vk)) {
         if (error)
-            *error = QStringLiteral("不支持的按键组合：%1").arg(sequence.toString());
+            *error = i18n("Unsupported key combination: %1").arg(sequence.toString());
         return false;
     }
     const int id = m_nextId++;
     // No window: WM_HOTKEY is posted to this thread's message queue.
     if (!RegisterHotKey(nullptr, id, modifiers, vk)) {
         if (error)
-            *error = QStringLiteral("%1 已被其他程序占用，请换一个按键").arg(sequence.toString());
+            *error = i18n("%1 is taken by another program; choose another key").arg(sequence.toString());
         return false;
     }
     m_actions.insert(id, action);
@@ -153,8 +154,10 @@ QString shortcutStatus()
             items.append(QStringLiteral("%1 %2").arg(action.description, keys));
     }
     if (items.isEmpty())
-        return QStringLiteral("未启用全局热键（可在托盘“选项 → 全局热键…”或注册表 %1\\hotkeys 中设置）").arg(settingsLocation());
-    return QStringLiteral("已配置的全局热键：%1（常驻进程启动时注册；现在应答的不是常驻进程）").arg(items.join(QStringLiteral("，")));
+        return i18n("No global hotkeys (set them under “Options → Global hotkeys…” in the tray menu or in the registry under %1\\hotkeys)")
+            .arg(settingsLocation());
+    return i18n("Configured global hotkeys: %1 (registered when the background process starts; this answer does not come from it)")
+        .arg(items.join(i18n("; ")));
 }
 
 }  // namespace pd::platform

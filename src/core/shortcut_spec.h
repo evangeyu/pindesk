@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // The actions that can be bound to a global key, and the key notation the desktop expects.
 #pragma once

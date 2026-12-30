@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // Data passed from a capture backend to the selection overlays.
 #pragma once

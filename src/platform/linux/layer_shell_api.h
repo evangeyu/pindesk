@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // Boundary between the main program and the optional LayerShellQt module.
 // The main program never links LayerShellQt: when the module or the library is

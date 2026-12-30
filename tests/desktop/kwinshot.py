@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 喻斌强
+# SPDX-FileCopyrightText: 2026 EvangeYu
 # SPDX-License-Identifier: MIT
 """Ground truth for the desktop tests: what the nested KWin really shows, taken through
 org.kde.KWin.ScreenShot2 independently of the program under test."""

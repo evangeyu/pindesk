@@ -1,25 +1,32 @@
-# Windows 打包与集成
+# Packaging and integration on Windows
 
-0.2.0 加上这里的 Windows 集成部分，已在 Windows（MSVC 2022 + Qt 6.8.3）下编译并完成桌面端到端实测。
-**合入 0.3.0 之后还没有在 Windows 上重新编译和运行过**：0.3.0 改了管理窗口、拖动、卸载和会话清理，这些要重新测。
+English | [简体中文](README.zh-CN.md)
 
-1. 安装 Qt 6（MSVC 2022 64 位）、CMake、Ninja，以及可选的 NSIS。
-2. 在 "x64 Native Tools" 命令行里：
-   `cmake --preset windows-release -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64`，
-   `cmake --build --preset windows-release`，`ctest --preset windows-release`。
-3. 部署目录：`cmake --install build\windows-release --prefix build\windows-install`（支持相对路径）。
-   打包：在 `build\windows-release` 里运行 `cpack -G ZIP` 或 `cpack -G NSIS`（需已安装 NSIS）。
-   安装脚本会把 Qt 运行库和 MSVC 运行库一起带上，安装目录的 `licenses` 里有本项目的许可证、
-   第三方说明和 Qt 所用的 LGPL-3.0 / GPL-3.0 全文。
+Version 0.2.0 with the Windows integration described here was compiled on Windows (MSVC 2022 + Qt 6.8.3) and tested
+end to end on the desktop. **It has not been compiled or run on Windows again since it was merged into 0.3.0**, which
+changed the management window, dragging, uninstalling and clearing the session. Those need to be tested again.
 
-`pindesk install` 会在开始菜单创建 `PinDesk.lnk`、写入当前用户自启动项
-`HKCU\Software\Microsoft\Windows\CurrentVersion\Run\PinDesk`，并启动常驻进程；
-`pindesk uninstall` 会退出进程并移除上述两项，加 `--purge` 会同时删除注册表设置
-`HKCU\Software\pindesk\pindesk` 和 `%LOCALAPPDATA%\pindesk\pindesk\session` 里由程序写的文件（有别的文件就留下）；
-两者有一处无法访问，或另一个会话里的 PinDesk 还在使用时，两样都不删。
+1. Install Qt 6 (MSVC 2022 64-bit), CMake, Ninja and, optionally, NSIS.
+2. In the "x64 Native Tools" command prompt:
+   `cmake --preset windows-release -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64`,
+   `cmake --build --preset windows-release`, `ctest --preset windows-release`.
+3. A folder ready to run: `cmake --install build\windows-release --prefix build\windows-install` (relative paths work).
+   Packages: run `cpack -G ZIP` or `cpack -G NSIS` (needs NSIS) in `build\windows-release`.
+   The install script adds the Qt and MSVC runtime libraries. The `licenses` folder of the installation holds this
+   project's licence, the third-party notices and the full texts of the LGPL-3.0 / GPL-3.0 that Qt uses.
 
-Windows 上默认不注册任何全局快捷键，可在托盘“选项 → 全局热键…”对话框中设置全部 6 个动作
-（也可以在注册表 `HKCU\Software\pindesk\pindesk\hotkeys` 的 `capture`、`toggle`、`paste`、
-`capture_copy`、`undo_close`、`manage` 中填写按键，如 `Ctrl+Alt+1`），保存后立即生效。直接改注册表的，重启程序或再运行一次 `pindesk install` 后生效。
-字母、数字、空格、回车这类按键必须带 Ctrl、Alt 或 Win，否则它们在别的程序里就不能用了；F1–F24、Print、Pause 可以单独用。
-注册失败（比如被 SETUNA2 占用）只会提示，不会抢占。程序不读写 SETUNA2 的任何配置和缓存。
+`pindesk install` creates `PinDesk.lnk` in the Start menu, sets the program to start when the current user logs in
+(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run\PinDesk`) and starts the background process.
+`pindesk uninstall` ends the process and removes both. With `--purge` it also deletes the settings in the registry
+(`HKCU\Software\pindesk\pindesk`) and the files the program wrote in `%LOCALAPPDATA%\pindesk\pindesk\session` (other
+files stay). If one of the two cannot be accessed, or a PinDesk in another session is still using them, neither is deleted.
+
+No global hotkey is registered on Windows by default. All six actions can be given one in the dialog under
+"Options → Global hotkeys…" in the tray menu, which takes effect as soon as it is saved. They can also be written to the
+registry, in the values `capture`, `toggle`, `paste`, `capture_copy`, `undo_close` and `manage` of
+`HKCU\Software\pindesk\pindesk\hotkeys`, for example `Ctrl+Alt+1`; changes made there take effect after a restart of the
+program or another `pindesk install`.
+Keys such as letters, digits, Space and Enter need Ctrl, Alt or Win, because they would stop working in every other
+program otherwise. F1–F24, Print and Pause can be used alone.
+When a hotkey cannot be registered (for example because SETUNA2 has it), the program says so and does not take it over.
+It never reads or writes any settings or caches of SETUNA2.

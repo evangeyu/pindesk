@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // Single instance: later invocations hand their command line to the main process
 // over a local socket (a named pipe on Windows). Only the command, a protocol

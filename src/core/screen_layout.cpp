@@ -1,8 +1,9 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "core/screen_layout.h"
 
 #include "core/geometry.h"
+#include "core/i18n.h"
 
 #include <cmath>
 
@@ -20,12 +21,12 @@ SplitResult splitDesktopImage(const QSize &image, const QList<ScreenInfo> &scree
 {
     SplitResult out;
     if (image.isEmpty() || screens.isEmpty()) {
-        out.reason = QStringLiteral("没有图像或没有屏幕");
+        out.reason = i18n("no image or no screen");
         return out;
     }
     for (const ScreenInfo &s : screens) {
         if (s.geometry.isEmpty()) {
-            out.reason = QStringLiteral("屏幕 %1 的几何信息无效").arg(s.name);
+            out.reason = i18n("the geometry of screen %1 is invalid").arg(s.name);
             return out;
         }
     }
@@ -90,9 +91,9 @@ SplitResult splitDesktopImage(const QSize &image, const QList<ScreenInfo> &scree
     }
 
     out.reason = matches.isEmpty()
-        ? QStringLiteral("整图 %1×%2 与屏幕布局 %3×%4 的比例不一致")
+        ? i18n("the proportions of the picture, %1×%2, differ from those of the screen layout, %3×%4")
               .arg(image.width()).arg(image.height()).arg(bounds.width()).arg(bounds.height())
-        : QStringLiteral("整图 %1×%2 同时符合 %3 块屏幕，无法确定属于哪一块")
+        : i18n("the picture, %1×%2, fits %3 screens, and it is not certain which one it shows")
               .arg(image.width()).arg(image.height()).arg(matches.size());
     return out;
 }

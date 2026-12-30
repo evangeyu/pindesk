@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // Carries a layer surface with the pointer. The window itself stays where it was pressed and goes
 // on receiving the pointer, so every position is relative to a place that does not change; a ghost

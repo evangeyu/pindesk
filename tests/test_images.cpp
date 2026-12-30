@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // Reading and writing the image files a user names. A failed export must never damage what
 // was there before.
@@ -127,7 +127,7 @@ private slots:
         // Only the header matters: it announces 30000 x 30000 pixels, 3.6 GB.
         put(dir.filePath("huge.ppm"), "P6\n30000 30000\n255\n");
         QVERIFY(readImage(dir.filePath("huge.ppm"), &error).isNull());
-        QVERIFY2(error.contains(QStringLiteral("图片太大")), qPrintable(error));
+        QVERIFY2(error.contains(QStringLiteral("too large")), qPrintable(error));
         QVERIFY(error.contains(QStringLiteral("30000×30000")));
     }
 };

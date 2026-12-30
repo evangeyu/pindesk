@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // How pins and selection overlays become windows on the current desktop.
 // The image view is the same everywhere; only showing, stacking and moving differ.

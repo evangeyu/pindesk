@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // Windows global hotkeys through RegisterHotKey. Nothing is registered unless the
 // user configured a key, so SETUNA2 and other tools keep theirs.

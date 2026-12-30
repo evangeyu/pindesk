@@ -1,6 +1,8 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "core/shortcut_spec.h"
+
+#include "core/i18n.h"
 
 #include <QHash>
 #include <QStringList>
@@ -12,12 +14,12 @@ QList<ShortcutAction> defaultShortcutActions()
     // Ctrl+Alt+digit: free on a stock Plasma, GNOME and Windows desktop, and not the
     // Ctrl+1 / Ctrl+2 that browsers use for tabs and other pin tools claim for themselves.
     return {
-        {QStringLiteral("capture"), QStringLiteral("截图并贴图"), QStringLiteral("Ctrl+Alt+1")},
-        {QStringLiteral("toggle"), QStringLiteral("显示或隐藏全部贴图"), QStringLiteral("Ctrl+Alt+2")},
-        {QStringLiteral("paste"), QStringLiteral("把剪贴板的图片贴出来"), QStringLiteral("Ctrl+Alt+V")},
-        {QStringLiteral("capture_copy"), QStringLiteral("截图并复制（不贴图）"), QString()},
-        {QStringLiteral("undo_close"), QStringLiteral("找回最近关闭的贴图"), QString()},
-        {QStringLiteral("manage"), QStringLiteral("打开贴图管理窗口"), QString()},
+        {QStringLiteral("capture"), i18n("Capture and pin"), QStringLiteral("Ctrl+Alt+1")},
+        {QStringLiteral("toggle"), i18n("Show or hide all pins"), QStringLiteral("Ctrl+Alt+2")},
+        {QStringLiteral("paste"), i18n("Pin the image on the clipboard"), QStringLiteral("Ctrl+Alt+V")},
+        {QStringLiteral("capture_copy"), i18n("Capture to clipboard (no pin)"), QString()},
+        {QStringLiteral("undo_close"), i18n("Reopen the last closed pin"), QString()},
+        {QStringLiteral("manage"), i18n("Open the management window"), QString()},
     };
 }
 
@@ -88,13 +90,13 @@ QString xdgTrigger(const QString &portableKeys)
 QString globalKeyProblem(const QKeySequence &keys)
 {
     if (keys.count() != 1)
-        return QStringLiteral("全局热键只能是一次按下的组合");
+        return i18n("A global hotkey has to be a single key combination");
     const int key = keys[0].key();
     if ((key >= Qt::Key_F1 && key <= Qt::Key_F35) || key == Qt::Key_Print || key == Qt::Key_Pause)
         return {};
     if (keys[0].keyboardModifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))
         return {};
-    return QStringLiteral("%1 要加上 Ctrl、Alt 或 Win 键，否则它在别的程序里就不能用了").arg(keys.toString(QKeySequence::PortableText));
+    return i18n("%1 needs Ctrl, Alt or Win; otherwise it would stop working in other programs").arg(keys.toString(QKeySequence::PortableText));
 }
 
 QString hotkeyReport(const QList<HotkeyResult> &results)
@@ -102,9 +104,9 @@ QString hotkeyReport(const QList<HotkeyResult> &results)
     QStringList parts;
     for (const HotkeyResult &result : results) {
         parts.append(result.error.isEmpty() ? QStringLiteral("%1 %2").arg(result.description, result.keys)
-                                            : QStringLiteral("%1 没有注册（%2）").arg(result.description, result.error));
+                                            : i18n("%1 not registered (%2)").arg(result.description, result.error));
     }
-    return QStringLiteral("全局热键：") + parts.join(QStringLiteral("；"));
+    return i18n("Global hotkeys: ") + parts.join(i18n("; "));
 }
 
 }  // namespace pd

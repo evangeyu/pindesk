@@ -1,7 +1,8 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "platform/linux/portal_capture.h"
 
+#include "core/i18n.h"
 #include "core/screen_layout.h"
 #include "platform/linux/portal_bus.h"
 #include "platform/platform.h"
@@ -135,13 +136,13 @@ protected:
         f.setBold(true);
         p.setFont(f);
         p.setPen(Qt::white);
-        p.drawText(QRectF(16, 20, width() - 32, 30), Qt::AlignCenter, QStringLiteral("首次截图需要系统授权"));
+        p.drawText(QRectF(16, 20, width() - 32, 30), Qt::AlignCenter, i18n("The first capture needs your permission"));
         f.setPixelSize(13);
         f.setBold(false);
         p.setFont(f);
         p.setPen(QColor(215, 226, 245));
         p.drawText(QRectF(16, 54, width() - 32, 34), Qt::AlignCenter,
-                   QStringLiteral("请点一下本窗口以弹出授权框（Esc 取消）"));
+                   i18n("Click this window to be asked for it (Esc cancels)"));
     }
 
     void changeEvent(QEvent *event) override
@@ -224,7 +225,7 @@ PortalScreenCapture::PortalScreenCapture(QObject *parent) : CaptureBackend(paren
             portal::bus().asyncCall(
                 QDBusMessage::createMethodCall(kService, m_handlePath, kRequest, QStringLiteral("Close")));
         }
-        fail(QStringLiteral("等待系统截图超时"));
+        fail(i18n("The system's screenshot did not arrive in time"));
     });
 }
 
@@ -264,7 +265,7 @@ void PortalScreenCapture::request(bool interactive)
     QDBusConnection bus = portal::bus();
     if (!bus.isConnected()) {
         m_active = true;
-        fail(QStringLiteral("没有会话总线，无法使用系统截图"));
+        fail(i18n("There is no session bus, so the system's screenshot cannot be used"));
         return;
     }
     m_active = true;
@@ -297,7 +298,7 @@ void PortalScreenCapture::request(bool interactive)
             return;
         const QDBusPendingReply<QDBusObjectPath> reply = *w;
         if (reply.isError()) {
-            fail(QStringLiteral("系统截图接口不可用：%1").arg(reply.error().message()));
+            fail(i18n("The system's screenshot interface is not available: %1").arg(reply.error().message()));
             return;
         }
         const QString actual = reply.value().path();
@@ -329,7 +330,7 @@ void PortalScreenCapture::requestWithFocus()
             CaptureResult result;
             result.backend = name();
             result.status = CaptureResult::Status::Cancelled;
-            result.error = QStringLiteral("已取消系统截图授权");
+            result.error = i18n("Asking for the permission to capture was cancelled");
             finish(result);
         });
     m_focusHelper = helper;
@@ -363,7 +364,7 @@ void PortalScreenCapture::cancel()
 
 void PortalScreenCapture::finish(CaptureResult result)
 {
-    result.leftBehind = m_leftBehind.join(QStringLiteral("；"));
+    result.leftBehind = m_leftBehind.join(i18n("; "));
     m_timeout.stop();
     unsubscribe();
     m_active = false;
@@ -392,7 +393,7 @@ void PortalScreenCapture::onResponse(uint response, const QVariantMap &results)
         CaptureResult result;
         result.backend = name();
         result.status = CaptureResult::Status::Cancelled;
-        result.error = QStringLiteral("系统截图被取消或被拒绝");
+        result.error = i18n("The system's screenshot was cancelled or refused");
         finish(result);
         return;
     }
@@ -404,7 +405,7 @@ void PortalScreenCapture::onResponse(uint response, const QVariantMap &results)
             }
             // Nobody answers a dialog this fast: the desktop remembers an earlier "no".
             if (m_attemptClock.elapsed() < 300) {
-                m_notes.append(QStringLiteral("桌面未授权直接取图，改用系统自带的截图窗口"));
+                m_notes.append(i18n("The desktop has not allowed direct captures; its own screenshot window is used instead"));
                 unsubscribe();
                 request(true);
                 return;
@@ -412,16 +413,16 @@ void PortalScreenCapture::onResponse(uint response, const QVariantMap &results)
             CaptureResult result;
             result.backend = name();
             result.status = CaptureResult::Status::Cancelled;
-            result.error = QStringLiteral("没有在系统授权窗口里允许截图（以后可在系统设置 → 应用 → PinDesk 里开启）");
+            result.error = i18n("Captures were not allowed in the system's window (this can be changed in Settings → Apps → PinDesk)");
             finish(result);
             return;
         }
-        fail(QStringLiteral("系统截图失败（代码 %1）").arg(response));
+        fail(i18n("The system's screenshot failed (code %1)").arg(response));
         return;
     }
     const QUrl url(results.value(QStringLiteral("uri")).toString());
     if (!url.isLocalFile()) {
-        fail(QStringLiteral("系统截图没有返回本地文件"));
+        fail(i18n("The system's screenshot did not return a local file"));
         return;
     }
     const QString path = url.toLocalFile();
@@ -429,7 +430,7 @@ void PortalScreenCapture::onResponse(uint response, const QVariantMap &results)
     const QImage image = readImage(path, &why);
 
     if (image.isNull()) {
-        fail(QStringLiteral("系统截图的结果无法解码：%1（文件 %2）").arg(why, path));
+        fail(i18n("The result of the system's screenshot cannot be decoded: %1 (file %2)").arg(why, path));
         return;
     }
     // KDE's portal leaves its picture of the whole desktop in the Pictures folder. It is
@@ -437,9 +438,11 @@ void PortalScreenCapture::onResponse(uint response, const QVariantMap &results)
     if (m_removeFile) {
         QFile file(path);
         if (!madeForRequest(path, m_startedMs))
-            m_leftBehind.append(QStringLiteral("系统截图返回的图片 %1 不能确认是这次产生的，没有删除").arg(path));
+            m_leftBehind.append(i18n("It is not certain that the picture %1 returned by the system was made for this capture; it was not "
+                                     "deleted").arg(path));
         else if (!file.remove())
-            m_leftBehind.append(QStringLiteral("系统截图留下的桌面图片没能删除：%1（%2）").arg(path, file.errorString()));
+            m_leftBehind.append(i18n("The picture of the desktop left by the system could not be deleted: %1 (%2)")
+                                    .arg(path, file.errorString()));
     }
     handleImage(image);
 }
@@ -472,7 +475,8 @@ void PortalScreenCapture::handleImage(const QImage &source)
     if (split.kind == SplitResult::Kind::Unknown) {
         // Never show the whole desktop squeezed onto one screen. Let the system's own
         // selection take over for this round instead.
-        m_notes.append(QStringLiteral("无法把系统返回的整图对应到各显示器（%1），改用系统自带的选择").arg(split.reason));
+        m_notes.append(i18n("The system's picture cannot be matched to the monitors (%1); the system's own selection is used instead")
+                           .arg(split.reason));
         unsubscribe();
         request(true);
         return;
@@ -491,12 +495,13 @@ void PortalScreenCapture::handleImage(const QImage &source)
         frame.exact = scaleKnown && qAbs(ratio / info.dpr - 1.0) < 0.002;
         const bool plausible = scaleKnown ? frame.exact : (ratio > info.dpr - 1.0 + 0.01 && ratio <= info.dpr + 0.01);
         if (!plausible)
-            result.notes.append(QStringLiteral("屏幕 %1 的画面由合成器缩放过（图中 %2 倍，与屏幕自身的缩放不同）")
+            result.notes.append(i18n("The compositor has scaled the picture of screen %1 (%2 times in the picture, which differs from the "
+                                     "screen's own scale)")
                                     .arg(info.name).arg(ratio, 0, 'f', 3));
         result.frames.append(frame);
     }
     if (split.kind == SplitResult::Kind::SingleScreen)
-        result.notes.append(QStringLiteral("系统只返回了屏幕 %1 的画面").arg(infos.at(split.slices.first().screenIndex).name));
+        result.notes.append(i18n("The system only returned the picture of screen %1").arg(infos.at(split.slices.first().screenIndex).name));
     result.status = CaptureResult::Status::Ok;
     finish(result);
 }

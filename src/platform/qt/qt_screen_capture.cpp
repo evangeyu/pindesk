@@ -1,6 +1,8 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "platform/qt/qt_screen_capture.h"
+
+#include "core/i18n.h"
 
 #include <QGuiApplication>
 #include <QPixmap>
@@ -18,7 +20,7 @@ void QtScreenCapture::begin(quint64 requestId)
     for (QScreen *screen : screens) {
         const QPixmap pixmap = screen->grabWindow(0);
         if (pixmap.isNull()) {
-            result.notes.append(QStringLiteral("屏幕 %1 无法取图").arg(screen->name()));
+            result.notes.append(i18n("Screen %1 could not be captured").arg(screen->name()));
             continue;
         }
         const double dpr = pixmap.devicePixelRatio() > 0 ? pixmap.devicePixelRatio() : 1.0;
@@ -33,7 +35,7 @@ void QtScreenCapture::begin(quint64 requestId)
     }
     if (result.frames.isEmpty()) {
         result.status = CaptureResult::Status::Failed;
-        result.error = QStringLiteral("没有任何屏幕可以取图");
+        result.error = i18n("No screen could be captured");
     } else {
         result.status = CaptureResult::Status::Ok;
     }

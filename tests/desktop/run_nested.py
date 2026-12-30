@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-FileCopyrightText: 2026 喻斌强
+# SPDX-FileCopyrightText: 2026 EvangeYu
 # SPDX-License-Identifier: MIT
 """Two-screen desktop test of pindesk inside an isolated, nested KWin.
 
@@ -945,7 +945,7 @@ def scenario_manage_window(t):
     t.check(not any(p["shown"] for p in t.pins()) and "panel" not in t.state(),
             "while the save dialog is open the pins and the manage window step aside")
     refused = t.cli("capture")
-    t.check(refused.returncode != 0 and "对话框" in refused.stderr, "no capture can start behind it: %s" % refused.stderr.strip())
+    t.check(refused.returncode != 0 and "dialog" in refused.stderr, "no capture can start behind it: %s" % refused.stderr.strip())
     t.cli("manage")
     time.sleep(0.4)
     t.check("panel" not in t.state(), "nor does the manage window open on top of it")
@@ -1185,7 +1185,7 @@ def scenario_manage_window_screens(t):
     time.sleep(0.3)
     t.cli("manage")
     time.sleep(0.6)
-    t.layout("output.2.scale.3")
+    t.layout("output.2.scale.2")
     try:
         time.sleep(0.5)
         now = t.state()["panel"]
@@ -1229,7 +1229,7 @@ def scenario_manage_window_plain(t):
         time.sleep(0.8)
         t.cli("manage")
         time.sleep(1.0)
-        panel = lambda: [w for w in t.windows() if "贴图管理" in w["caption"]][0]  # noqa: E731
+        panel = lambda: [w for w in t.windows() if "Manage pins" in w["caption"]][0]  # noqa: E731
 
         def button():
             p = panel()
@@ -1246,11 +1246,11 @@ def scenario_manage_window_plain(t):
             t.check(free(), "after the %s capture and Esc, too" % number)
         here = panel()
         t.input.click(button()[0] + 184, button()[1])  # pictures from files
-        dialog = t.wait(lambda: [w for w in t.windows() if "选择图片" in w["caption"]], "the file dialog", 10)[0]
+        dialog = t.wait(lambda: [w for w in t.windows() if "Choose images" in w["caption"]], "the file dialog", 10)[0]
         time.sleep(0.6)
         t.check(dialog["active"] and not t.pins()[0]["shown"], "a dialog has the keyboard, and the pins step aside")
         t.input.tap(fakeinput.KEY_ESC)
-        t.wait(lambda: not [w for w in t.windows() if "选择图片" in w["caption"]], "Esc to reach it", 5)
+        t.wait(lambda: not [w for w in t.windows() if "Choose images" in w["caption"]], "Esc to reach it", 5)
         time.sleep(0.5)
         t.equal((panel()["x"], panel()["y"]), (here["x"], here["y"]), "the manage window stayed where it is")
         t.input.click(100 + 40, 700)  # the pin
@@ -1359,7 +1359,7 @@ def scenario_layer_refused(t):
         t.equal((pin["imageWidth"], pin["imageHeight"]), (300, 200), "the selection works")
         t.check(pin["shown"], "the pin is on the screen")
         d = t.doctor()
-        t.check(any("层窗口" in note for note in d["notes"]), "the report says what did not work: %s" % d["notes"])
+        t.check(any("layer window" in note for note in d["notes"]), "the report says what did not work: %s" % d["notes"])
         t.check(not d["pinWindows"]["keepsAbove"], "and no longer promises that pins stay on top")
         place = lambda: [(w["clientX"], w["clientY"]) for w in t.windows() if not w["popup"]][0]  # noqa: E731
         x, y = place()
@@ -1370,7 +1370,7 @@ def scenario_layer_refused(t):
         t.equal(len(t.windows()), 1, "without leaving another window behind")
         t.cli("manage")
         time.sleep(1.0)
-        t.check(not t.state()["panel"]["aboveThePins"] and [w for w in t.windows() if "贴图管理" in w["caption"]],
+        t.check(not t.state()["panel"]["aboveThePins"] and [w for w in t.windows() if "Manage pins" in w["caption"]],
                 "the manage window is an ordinary window with the desktop's title bar")
     finally:
         t.stop_app()
@@ -1434,7 +1434,7 @@ def scenario_portal_split(t):
     width, height, pixel = t.saved(2)
     t.equal((width, height), (450, 300), "this picture was rendered at the larger scale")
     t.pattern("pin image is the selected area", pixel, width, height, (300, 225), 0, normal, scale=1.5, margin=5)
-    t.check("portal" in t.doctor()["lastCaptureBackend"].lower() or "门户" in t.doctor()["lastCaptureBackend"],
+    t.check("portal" in t.doctor()["lastCaptureBackend"].lower(),
             "reports the portal as the method used (%s)" % t.doctor()["lastCaptureBackend"])
     pictures = os.path.join(t.home, "Pictures")
     left = os.listdir(pictures) if os.path.isdir(pictures) else []
@@ -1536,7 +1536,7 @@ def scenario_portal_files(t):
         left = set(os.listdir(pictures)) - before
         t.equal(len(left), 1, "it is still there")
         notes = t.state()["notes"]
-        t.check(any(name in note and "没能删除" in note for name in left for note in notes), "the program says so: %s" % notes)
+        t.check(any(name in note and "could not be deleted" in note for name in left for note in notes), "the program says so: %s" % notes)
         t.check(any(name in note for name in left for note in t.doctor()["notes"]), "also in its report")
         t.cli("cancel")
         t.wait_stage("idle")
@@ -1615,7 +1615,7 @@ def scenario_not_authorised(t):
     t.begin_capture()
     d = t.doctor()
     t.equal(d["kwinAuthorized"], "no", "KWin refused the direct capture")
-    t.check("portal" in d["lastCaptureBackend"].lower() or "门户" in d["lastCaptureBackend"],
+    t.check("portal" in d["lastCaptureBackend"].lower(),
             "fell back to the portal (%s)" % d["lastCaptureBackend"])
     t.equal(len(t.state()["overlays"]), 2, "still one overlay per screen")
     t.cli("cancel")
@@ -1905,7 +1905,7 @@ def scenario_gnome_permission(t):
     """GNOME asks for permission once, and only when the program has the focus."""
     gnome_start(t)
     text = t.cli("doctor").stdout
-    t.check("KWin 规则" not in text and "窗口菜单" in text, "the report gives advice that fits this desktop")
+    t.check("KWin rule" not in text and "window menu" in text, "the report gives advice that fits this desktop")
     t.input.move(1180, 700)
     time.sleep(0.1)
     t.press("capture")

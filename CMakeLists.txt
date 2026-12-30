@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 喻斌强
+# SPDX-FileCopyrightText: 2026 EvangeYu
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.22)
 project(PinDesk VERSION 0.3.0 LANGUAGES CXX)
@@ -26,12 +26,14 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network)
 # --- core: images, geometry, the pin set, session files. Qt Core and Gui only. ---------
 add_library(pd_core STATIC
   src/core/geometry.cpp
+  src/core/i18n.cpp
   src/core/screen_layout.cpp
   src/core/placement.cpp
   src/core/pin_manager.cpp
   src/core/shortcut_spec.cpp
   src/storage/image_files.cpp
   src/storage/session_store.cpp
+  translations/translations.qrc
 )
 target_include_directories(pd_core PUBLIC src)
 target_link_libraries(pd_core PUBLIC Qt6::Gui)
@@ -79,7 +81,8 @@ if(WIN32)
     include(InstallRequiredSystemLibraries)
   endif()
   # The installer carries Qt's DLLs, so Qt's licence texts go with them.
-  install(FILES LICENSE THIRD-PARTY-NOTICES.md packaging/windows/licenses/LGPL-3.0.txt packaging/windows/licenses/GPL-3.0.txt
+  install(FILES LICENSE THIRD-PARTY-NOTICES.md THIRD-PARTY-NOTICES.zh-CN.md
+                packaging/windows/licenses/LGPL-3.0.txt packaging/windows/licenses/GPL-3.0.txt
           DESTINATION licenses)
   set(CPACK_GENERATOR NSIS)
   set(CPACK_NSIS_DISPLAY_NAME "PinDesk")
@@ -145,10 +148,11 @@ elseif(UNIX AND NOT APPLE)
           DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
   install(FILES resources/pindesk.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
   install(FILES packaging/linux/PinDesk.kwinrule DESTINATION ${CMAKE_INSTALL_DATADIR}/pindesk)
-  install(FILES packaging/linux/copyright THIRD-PARTY-NOTICES.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/pindesk)
+  install(FILES packaging/linux/copyright THIRD-PARTY-NOTICES.md THIRD-PARTY-NOTICES.zh-CN.md
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/pindesk)
 
   set(CPACK_GENERATOR DEB)
-  set(CPACK_DEBIAN_PACKAGE_MAINTAINER "喻斌强")
+  set(CPACK_DEBIAN_PACKAGE_MAINTAINER "EvangeYu")
   set(CPACK_DEBIAN_PACKAGE_SECTION graphics)
   if(TARGET pindesk_layershell)
     set(PINDESK_MODULE_FILE "$<TARGET_FILE:pindesk_layershell>")
@@ -182,6 +186,8 @@ if(BUILD_TESTING)
   pd_test(test_session pd_core)
   pd_test(test_images pd_core)
   pd_test(test_shortcuts pd_core)
+  pd_test(test_translations pd_core)
+  target_compile_definitions(test_translations PRIVATE PINDESK_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   pd_test(test_selection pd_ui)
 
   if(UNIX AND NOT APPLE)

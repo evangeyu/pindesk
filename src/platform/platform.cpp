@@ -1,7 +1,8 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "platform/platform.h"
 
+#include "core/i18n.h"
 #include "platform/qt/qt_screen_capture.h"
 #include "storage/session_store.h"
 
@@ -161,13 +162,13 @@ std::unique_ptr<WindowBackend> createWindowBackend(QStringList *notes)
     if (sessionInfo().wayland) {
         if (!compositorHasLayerShell()) {
             if (notes)
-                notes->append(QStringLiteral("这个桌面没有 layer-shell 协议，贴图使用普通窗口"));
+                notes->append(i18n("This desktop has no layer-shell protocol; pins are ordinary windows"));
         } else {
             QString why;
             if (auto backend = LayerShellWindowBackend::tryCreate(&why))
                 return backend;
             if (notes)
-                notes->append(QStringLiteral("层窗口不可用（%1），贴图使用普通窗口").arg(why));
+                notes->append(i18n("Layer windows are not available (%1); pins are ordinary windows").arg(why));
         }
     }
 #else
@@ -189,7 +190,7 @@ QList<CaptureBackend *> createCaptureBackends(QObject *parent, bool removePortal
         if (KWinScreenCapture::serviceAvailable())
             backends.append(new KWinScreenCapture(parent));
         else if (!forced.isEmpty() && notes)
-            notes->append(QStringLiteral("会话总线上没有 KWin，无法使用 KWin 取图"));
+            notes->append(i18n("KWin is not on the session bus; capturing through KWin is not possible"));
     }
     if (wantPortal) {
         auto *portal = new PortalScreenCapture(parent);
@@ -238,7 +239,7 @@ bool autostartEnabled()
 bool setAutostart(bool, QString *message)
 {
     if (message)
-        *message = QStringLiteral("登录时自动启动目前只在 Linux 和 Windows 上实现");
+        *message = i18n("Starting at login is only implemented on Linux and Windows so far");
     return false;
 }
 
@@ -252,7 +253,7 @@ bool forgetDesktopShortcuts(QString *message)
 bool installDesktopEntry(QString *message)
 {
     if (message)
-        *message = QStringLiteral("只有 Linux 和 Windows 上能安装启动器条目");
+        *message = i18n("A launcher entry can only be installed on Linux and Windows");
     return false;
 }
 
@@ -265,7 +266,7 @@ bool uninstallDesktopEntry(QString *message)
 #ifndef Q_OS_WIN
 QString shortcutStatus()
 {
-    return QStringLiteral("由桌面的快捷键设置调用命令行（本程序自己不占用全局键）");
+    return i18n("Bind commands in the desktop's shortcut settings (this program takes no global keys itself)");
 }
 
 QString settingsLocation()
@@ -283,10 +284,10 @@ QString savedSettingsProblem()
     const QString settingsFile = settingsLocation();
     const Presence presence = presenceOf(settingsFile);
     if (presence == Presence::Unknown)
-        return QStringLiteral("无法查看 %1，请检查它和上级目录的权限").arg(settingsFile);
+        return i18n("Cannot look at %1; check its permissions and those of the folder above it").arg(settingsFile);
     const QString folder = QFileInfo(settingsFile).absolutePath();
     if (presence == Presence::There && !QFileInfo(folder).isWritable())
-        return QStringLiteral("不能改动目录 %1，请检查它的权限").arg(folder);
+        return i18n("Cannot change the folder %1; check its permissions").arg(folder);
     return {};
 }
 
@@ -295,7 +296,7 @@ bool removeSavedSettings(QString *error)
     const QString settingsFile = settingsLocation();
     if (hasSavedSettings() && !QFile::remove(settingsFile)) {
         if (error)
-            *error = QStringLiteral("没能删除设置：%1").arg(settingsFile);
+            *error = i18n("The settings could not be deleted: %1").arg(settingsFile);
         return false;
     }
     QDir().rmdir(QFileInfo(settingsFile).absolutePath());  // only when empty

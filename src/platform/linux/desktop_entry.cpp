@@ -1,6 +1,7 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // Launcher entry for the running executable, written into the user's own folders.
+#include "core/i18n.h"
 #include "platform/platform.h"
 
 #include <QCoreApplication>
@@ -37,6 +38,12 @@ QString quoted(const QString &path)
     return QLatin1Char('"') + escaped + QLatin1Char('"');
 }
 
+QString commentLines()
+{
+    return QStringLiteral("Comment=Capture a region and keep it on the desktop\nComment[zh_CN]=%1\n")
+        .arg(i18n("Capture a region and keep it on the desktop", Language::Chinese));
+}
+
 void refreshDesktopCaches()
 {
     // KDE finds the entry through its service cache; rebuilding is quick and optional.
@@ -70,7 +77,7 @@ bool installDesktopEntry(QString *message)
     const QString exec = quoted(exe);
     if (!QDir().mkpath(QFileInfo(path).absolutePath()) || !QDir().mkpath(QFileInfo(iconPath()).absolutePath())) {
         if (message)
-            *message = QStringLiteral("无法创建目录 %1").arg(QFileInfo(path).absolutePath());
+            *message = i18n("Cannot create the folder %1").arg(QFileInfo(path).absolutePath());
         return false;
     }
 
@@ -82,40 +89,42 @@ bool installDesktopEntry(QString *message)
     // word of Exec in an entry that asks for it with X-KDE-DBUS-Restricted-Interfaces.
     QString text;
     text += QStringLiteral("[Desktop Entry]\nType=Application\nName=PinDesk\n");
-    text += QStringLiteral("GenericName=Screenshot pins\nGenericName[zh_CN]=截图贴图\n");
-    text += QStringLiteral("Comment=Capture a region and keep it on the desktop\nComment[zh_CN]=截一块屏幕并贴在桌面上\n");
+    text += QStringLiteral("GenericName=Screenshot pins\nGenericName[zh_CN]=%1\n").arg(i18n("Screenshot pins", Language::Chinese));
+    text += commentLines();
     text += QStringLiteral("Exec=%1\nIcon=pindesk\nTerminal=false\nCategories=Utility;Graphics;\n").arg(exec);
     text += QStringLiteral("StartupNotify=false\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\n");
     text += QStringLiteral("Actions=Capture;CaptureCopy;Toggle;UndoClose;Manage;\n\n");
     const struct {
         const char *id;
         const char *name;
-        const char *zh;
+        QString zh;
         const char *args;
     } actions[] = {
-        {"Capture", "Capture and pin", "截图并贴图", "capture"},
-        {"CaptureCopy", "Capture to clipboard", "截图并复制", "capture --copy-only"},
-        {"Toggle", "Show or hide all pins", "显示或隐藏全部贴图", "toggle"},
-        {"UndoClose", "Reopen the last closed pin", "撤销关闭", "undo-close"},
-        {"Manage", "Manage pins", "管理贴图", "manage"},
+        {"Capture", "Capture and pin", i18n("Capture and pin", Language::Chinese), "capture"},
+        {"CaptureCopy", "Capture to clipboard", i18n("Capture to clipboard", Language::Chinese), "capture --copy-only"},
+        {"Toggle", "Show or hide all pins", i18n("Show or hide all pins", Language::Chinese), "toggle"},
+        {"UndoClose", "Reopen the last closed pin", i18n("Undo close", Language::Chinese), "undo-close"},
+        {"Manage", "Manage pins", i18n("Manage pins", Language::Chinese), "manage"},
     };
     for (const auto &a : actions) {
         text += QStringLiteral("[Desktop Action %1]\nName=%2\nName[zh_CN]=%3\nExec=%4 %5\n\n")
-                    .arg(QLatin1String(a.id), QLatin1String(a.name), QString::fromUtf8(a.zh), exec, QLatin1String(a.args));
+                    .arg(QLatin1String(a.id), QLatin1String(a.name), a.zh, exec, QLatin1String(a.args));
     }
 
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(text.toUtf8()) < 0 || !file.commit()) {
         if (message)
-            *message = QStringLiteral("无法写入 %1：%2").arg(path, file.errorString());
+            *message = i18n("Cannot write %1: %2").arg(path, file.errorString());
         return false;
     }
     refreshDesktopCaches();
     if (message) {
         const bool kde = sessionInfo().desktop.contains(QLatin1String("KDE"), Qt::CaseInsensitive);
         *message = kde
-            ? QStringLiteral("已写入 %1\n指向 %2\nKDE 上从下一次截图起改用 KWin 逐屏原生取图。").arg(path, exe)
-            : QStringLiteral("已写入 %1\n指向 %2\n桌面现在可按此条目识别本程序并登记全局快捷键。").arg(path, exe);
+            ? i18n("Written: %1\nIt starts %2\nOn KDE, KWin captures screen by screen from the next capture on.").arg(path, exe)
+            : i18n("Written: %1\n"
+                   "It starts %2\n"
+                   "The desktop can now recognise this program by the entry and register its global shortcuts.").arg(path, exe);
     }
     return true;
 }
@@ -126,13 +135,13 @@ bool uninstallDesktopEntry(QString *message)
     const bool existed = QFile::exists(path);
     if (existed && !QFile::remove(path)) {
         if (message)
-            *message = QStringLiteral("无法删除 %1").arg(path);
+            *message = i18n("Cannot delete %1").arg(path);
         return false;
     }
     QFile::remove(iconPath());
     refreshDesktopCaches();
     if (message)
-        *message = existed ? QStringLiteral("已删除 %1").arg(path) : QStringLiteral("没有安装过启动器条目");
+        *message = existed ? i18n("Deleted: %1").arg(path) : i18n("No launcher entry was installed");
     return true;
 }
 
@@ -157,28 +166,28 @@ bool setAutostart(bool on, QString *message)
         const bool existed = QFile::exists(path);
         if (existed && !QFile::remove(path)) {
             if (message)
-                *message = QStringLiteral("无法删除 %1").arg(path);
+                *message = i18n("Cannot delete %1").arg(path);
             return false;
         }
         if (message)
-            *message = existed ? QStringLiteral("已取消登录时自动启动（删除 %1）").arg(path) : QStringLiteral("没有设置过登录时自动启动");
+            *message = existed ? i18n("No longer starts at login (deleted %1)").arg(path) : QString();
         return true;
     }
 
     const QString exe = QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath();
     QString text;
     text += QStringLiteral("[Desktop Entry]\nType=Application\nName=PinDesk\n");
-    text += QStringLiteral("Comment=Capture a region and keep it on the desktop\nComment[zh_CN]=截一块屏幕并贴在桌面上\n");
+    text += commentLines();
     text += QStringLiteral("Exec=%1 background\nIcon=pindesk\nTerminal=false\nStartupNotify=false\n").arg(quoted(exe));
     QSaveFile file(path);
     if (!QDir().mkpath(QFileInfo(path).absolutePath()) || !file.open(QIODevice::WriteOnly) || file.write(text.toUtf8()) < 0
         || !file.commit()) {
         if (message)
-            *message = QStringLiteral("无法写入 %1：%2").arg(path, file.errorString());
+            *message = i18n("Cannot write %1: %2").arg(path, file.errorString());
         return false;
     }
     if (message)
-        *message = QStringLiteral("已设置登录时自动启动（%1）").arg(path);
+        *message = i18n("Starts at login (%1)").arg(path);
     return true;
 }
 
@@ -194,7 +203,7 @@ bool forgetDesktopShortcuts(QString *message)
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected() || !bus.interface() || !bus.interface()->isServiceRegistered(service)) {
         if (message)
-            *message = QStringLiteral("这个桌面的快捷键绑定请在它自己的设置里删除");
+            *message = i18n("Please delete the shortcut bindings in this desktop's own settings");
         return true;
     }
     bool hadAny = false;
@@ -234,9 +243,11 @@ bool forgetDesktopShortcuts(QString *message)
     }
     if (message) {
         if (!allGone)
-            *message = QStringLiteral("桌面仍保留着本程序的快捷键绑定，可在 系统设置 → 键盘 → 快捷键 里删除");
+            *message = i18n("The desktop still keeps this program's shortcut bindings; delete them in System Settings → Keyboard → "
+                            "Shortcuts");
         else
-            *message = hadAny ? QStringLiteral("已删除桌面为本程序保存的快捷键绑定") : QStringLiteral("桌面没有为本程序保存快捷键绑定");
+            *message = hadAny ? i18n("The shortcut bindings the desktop kept for this program have been deleted")
+                              : i18n("The desktop kept no shortcut bindings for this program");
     }
     return allGone;
 }

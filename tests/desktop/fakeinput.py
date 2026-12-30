@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 喻斌强
+# SPDX-FileCopyrightText: 2026 EvangeYu
 # SPDX-License-Identifier: MIT
 """Synthetic pointer and keyboard input for a KWin test session.
 

@@ -1,8 +1,9 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "ui/selection_overlay.h"
 
 #include "core/geometry.h"
+#include "core/i18n.h"
 #include "platform/window_backend.h"
 
 #include <QCloseEvent>
@@ -139,7 +140,7 @@ QList<SelectionOverlay::Chip> SelectionOverlay::toolbar() const
     QFont f = font();
     f.setPixelSize(13);
     const QFontMetricsF fm(f);
-    const QString texts[] = {QStringLiteral("贴图  Enter"), QStringLiteral("复制  Ctrl+C"), QStringLiteral("取消  Esc")};
+    const QString texts[] = {i18n("Pin  Enter"), i18n("Copy  Ctrl+C"), i18n("Cancel  Esc")};
     constexpr double h = 28, pad = 12, gap = 6;
     double total = 0;
     QList<double> widths;
@@ -501,7 +502,7 @@ void SelectionOverlay::paintEvent(QPaintEvent *event)
         p.setBrush(kChipBg);
         p.drawRoundedRect(label, 4, 4);
         p.setPen(Qt::white);
-        p.drawText(label, Qt::AlignCenter, QStringLiteral("%1 × %2 像素").arg(m_sel.width()).arg(m_sel.height()));
+        p.drawText(label, Qt::AlignCenter, i18n("%1 × %2 pixels").arg(m_sel.width()).arg(m_sel.height()));
     }
 
     p.setRenderHint(QPainter::Antialiasing, true);
@@ -514,7 +515,7 @@ void SelectionOverlay::paintEvent(QPaintEvent *event)
     }
 
     if (m_state == State::Idle && m_sel.isEmpty()) {
-        const QString hint = QStringLiteral("拖动框选，松手即贴图  ·  按住 Shift 松手可微调  ·  Esc 或右键取消");
+        const QString hint = i18n("Drag to select, let go to pin  ·  hold Shift while letting go to adjust  ·  Esc or right click cancels");
         const QFontMetricsF fm(f);
         const double w = fm.horizontalAdvance(hint) + 28;
         const QRectF chip((width() - w) / 2, 18, w, 30);

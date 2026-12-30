@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // Image files the user names: reading one to pin it, and writing a pin's image. A file is
 // replaced only once the new one is complete, so a failed export never damages the old one.

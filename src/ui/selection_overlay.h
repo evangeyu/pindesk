@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // Selection on ONE screen. It shows the frozen frame of that screen only, at that
 // screen's own size, and reports the selection in image pixels of that frame.

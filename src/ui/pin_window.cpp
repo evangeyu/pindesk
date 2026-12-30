@@ -1,7 +1,8 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "ui/pin_window.h"
 
+#include "core/i18n.h"
 #include "platform/window_backend.h"
 
 #include <QActionGroup>
@@ -617,14 +618,14 @@ void PinWindow::showMenu(const QPoint &globalPos, const QPointF &local)
     // On the heap and watched: while the menu is open, a shortcut or a command may close this pin.
     auto *menu = new QMenu(this);
     m_menu = menu;
-    QAction *copy = menu->addAction(QStringLiteral("复制\tCtrl+C"));
-    QAction *copyClose = menu->addAction(QStringLiteral("复制并关闭"));
-    QAction *save = menu->addAction(QStringLiteral("另存为…\tCtrl+S"));
+    QAction *copy = menu->addAction(i18n("Copy\tCtrl+C"));
+    QAction *copyClose = menu->addAction(i18n("Copy and close"));
+    QAction *save = menu->addAction(i18n("Save as…\tCtrl+S"));
     menu->addSeparator();
-    QAction *compact = menu->addAction(s->compact ? QStringLiteral("展开\t双击") : QStringLiteral("收起到这一处\t双击"));
-    QAction *reset = menu->addAction(QStringLiteral("还原大小\tCtrl+0"));
+    QAction *compact = menu->addAction(s->compact ? i18n("Unfold\tDouble click") : i18n("Fold around this point\tDouble click"));
+    QAction *reset = menu->addAction(i18n("Original size\tCtrl+0"));
     reset->setEnabled(!s->compact && std::abs(s->zoom - 1.0) > 1e-9);
-    QMenu *opacity = menu->addMenu(QStringLiteral("透明度"));
+    QMenu *opacity = menu->addMenu(i18n("Opacity"));
     const int levels[] = {100, 85, 70, 50, 30};
     QList<QAction *> opacityActions;
     for (int level : levels) {
@@ -637,10 +638,10 @@ void PinWindow::showMenu(const QPoint &globalPos, const QPointF &local)
     QAction *beside = nullptr;
     QList<QAction *> screenActions;
     if (m_backend->canPosition(this)) {
-        beside = menu->addAction(QStringLiteral("移到旁边"));
+        beside = menu->addAction(i18n("Move aside"));
         const QList<QScreen *> screens = QGuiApplication::screens();
         if (screens.size() > 1) {
-            QMenu *move = menu->addMenu(QStringLiteral("移到显示器"));
+            QMenu *move = menu->addMenu(i18n("Move to monitor"));
             for (QScreen *screen : screens) {
                 QAction *a = move->addAction(screen->name());
                 a->setData(screen->name());
@@ -650,8 +651,8 @@ void PinWindow::showMenu(const QPoint &globalPos, const QPointF &local)
         }
     }
     menu->addSeparator();
-    QAction *hideAll = menu->addAction(QStringLiteral("隐藏全部贴图"));
-    QAction *close = menu->addAction(QStringLiteral("关闭\tEsc"));
+    QAction *hideAll = menu->addAction(i18n("Hide all pins"));
+    QAction *close = menu->addAction(i18n("Close\tEsc"));
 
     const QUuid id = m_id;
     const QPointer<PinWindow> self(this);

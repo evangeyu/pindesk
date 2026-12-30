@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-FileCopyrightText: 2026 喻斌强
+# SPDX-FileCopyrightText: 2026 EvangeYu
 # SPDX-License-Identifier: MIT
 """Stand-in for xdg-desktop-portal, for the nested test session only.
 

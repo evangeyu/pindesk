@@ -1,6 +1,8 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "app/cli.h"
+
+#include "core/i18n.h"
 
 namespace pd {
 
@@ -31,37 +33,38 @@ bool Command::isLocal() const
 
 QString helpText()
 {
-    return QStringLiteral(
-        "用法：pindesk [命令] [选项]\n"
+    return i18n(
+        "Usage: pindesk [command] [options]\n"
         "\n"
-        "  （不带命令）、background   启动常驻进程（托盘 / 管理窗口）\n"
-        "  capture                    框选屏幕并贴在桌面上（每块显示器各自框选）\n"
-        "      --copy                 贴图的同时复制到剪贴板\n"
-        "      --copy-only            只复制，不贴图\n"
-        "      --include-pins         让已有贴图留在画面里（默认先让开）\n"
-        "  pin <图片文件>...           把图片文件贴到桌面\n"
-        "  paste                      把剪贴板里的图片贴到桌面\n"
-        "  toggle                     隐藏全部贴图 / 恢复刚才隐藏的那些\n"
-        "  undo-close                 找回最近关闭的一张\n"
-        "  manage                     打开贴图管理窗口\n"
-        "  cancel                     取消正在进行的截图\n"
-        "  list [--json]              列出贴图和当前状态\n"
-        "  save <序号|标识> <文件>     把一张贴图的原图存成文件（格式看扩展名）\n"
-        "  close <序号|标识|all>       关闭贴图\n"
-        "  doctor [--json]            报告实际使用的取图方式、贴图窗口方式和各显示器\n"
-        "  clear-session              删除本程序保存的会话（不动导出的文件）\n"
-        "  install                    一次装好：启动器条目（KDE 上同时授权逐屏取图）、登录时自动启动，\n"
-        "                             并立即启动常驻进程；常驻进程会向桌面注册全局快捷键\n"
-        "                             （Windows 上默认不注册，在托盘“选项 → 全局热键…”里设置）\n"
-        "      --no-autostart         不设置登录时自动启动\n"
-        "  uninstall                  退出常驻进程，删除上面装的条目、自启动和快捷键绑定\n"
-        "      --purge                同时删除设置和保存的会话\n"
-        "  install-desktop            只安装启动器条目\n"
-        "  uninstall-desktop          只删除启动器条目\n"
-        "  quit                       退出常驻进程\n"
+        "  (no command), background   start the background process (tray / management window)\n"
+        "  capture                    select a region and pin it to the desktop (on any monitor)\n"
+        "      --copy                 also copy it to the clipboard\n"
+        "      --copy-only            only copy it, no pin\n"
+        "      --include-pins         keep existing pins in the picture (by default they step aside)\n"
+        "  pin <image file>...        pin image files to the desktop\n"
+        "  paste                      pin the image on the clipboard\n"
+        "  toggle                     hide all pins / show those that were just hidden\n"
+        "  undo-close                 reopen the last closed pin\n"
+        "  manage                     open the management window\n"
+        "  cancel                     cancel the capture in progress\n"
+        "  list [--json]              list the pins and the current state\n"
+        "  save <number|id> <file>    save the original image of a pin (the extension decides the format)\n"
+        "  close <number|id|all>      close pins\n"
+        "  doctor [--json]            report the capture method, the kind of pin windows and the monitors\n"
+        "  clear-session              delete the session saved by this program (exported files stay)\n"
+        "  install                    set everything up: launcher entry (on KDE also the permission to capture\n"
+        "                             screen by screen), start at login, and start the background process now,\n"
+        "                             which registers global shortcuts with the desktop\n"
+        "                             (none on Windows by default; set them under “Options → Global hotkeys…” in the tray menu)\n"
+        "      --no-autostart         do not start at login\n"
+        "  uninstall                  end the background process and remove the entry, the start at login and the shortcuts\n"
+        "      --purge                also delete the settings and the saved session\n"
+        "  install-desktop            only install the launcher entry\n"
+        "  uninstall-desktop          only delete the launcher entry\n"
+        "  quit                       end the background process\n"
         "  --help, --version\n"
         "\n"
-        "退出码：0 成功，1 失败，2 用法错误，3 常驻进程没有运行，4 正忙。\n");
+        "Exit codes: 0 success, 1 failure, 2 wrong usage, 3 the background process is not running, 4 busy.\n");
 }
 
 Command parseCommand(const QStringList &arguments)
@@ -80,7 +83,7 @@ Command parseCommand(const QStringList &arguments)
     auto noArguments = [&]() -> bool {
         if (rest.isEmpty())
             return true;
-        cmd.error = QStringLiteral("%1 不接受参数：%2").arg(name, rest.first());
+        cmd.error = i18n("%1 takes no arguments: %2").arg(name, rest.first());
         cmd.kind = Command::Kind::Invalid;
         return false;
     };
@@ -102,15 +105,15 @@ Command parseCommand(const QStringList &arguments)
             else if (arg == QLatin1String("--include-pins"))
                 cmd.includePins = true;
             else
-                return invalid(QStringLiteral("capture 不认识的选项：%1").arg(arg));
+                return invalid(i18n("capture: unknown option %1").arg(arg));
         }
         if (cmd.copy && cmd.copyOnly)
-            return invalid(QStringLiteral("--copy 和 --copy-only 只能选一个"));
+            return invalid(i18n("--copy and --copy-only cannot be used together"));
     } else if (name == QLatin1String("pin")) {
         cmd.kind = Command::Kind::Pin;
         cmd.files = rest;
         if (rest.isEmpty())
-            return invalid(QStringLiteral("pin 需要至少一个图片文件"));
+            return invalid(i18n("pin needs at least one image file"));
     } else if (name == QLatin1String("paste")) {
         cmd.kind = Command::Kind::Paste;
         noArguments();
@@ -135,18 +138,18 @@ Command parseCommand(const QStringList &arguments)
             if (arg == QLatin1String("--json"))
                 cmd.json = true;
             else
-                return invalid(QStringLiteral("%1 不认识的选项：%2").arg(name, arg));
+                return invalid(i18n("%1: unknown option %2").arg(name, arg));
         }
     } else if (name == QLatin1String("save")) {
         cmd.kind = Command::Kind::Save;
         if (rest.size() != 2)
-            return invalid(QStringLiteral("用法：save <序号|标识> <文件>"));
+            return invalid(i18n("Usage: save <number|id> <file>"));
         cmd.target = rest.at(0);
         cmd.files = {rest.at(1)};
     } else if (name == QLatin1String("close")) {
         cmd.kind = Command::Kind::Close;
         if (rest.size() != 1)
-            return invalid(QStringLiteral("用法：close <序号|标识|all>"));
+            return invalid(i18n("Usage: close <number|id|all>"));
         cmd.target = rest.at(0);
     } else if (name == QLatin1String("clear-session")) {
         cmd.kind = Command::Kind::ClearSession;
@@ -157,7 +160,7 @@ Command parseCommand(const QStringList &arguments)
             if (arg == QLatin1String("--no-autostart"))
                 cmd.noAutostart = true;
             else
-                return invalid(QStringLiteral("install 不认识的选项：%1").arg(arg));
+                return invalid(i18n("install: unknown option %1").arg(arg));
         }
     } else if (name == QLatin1String("uninstall")) {
         cmd.kind = Command::Kind::Uninstall;
@@ -165,7 +168,7 @@ Command parseCommand(const QStringList &arguments)
             if (arg == QLatin1String("--purge"))
                 cmd.purge = true;
             else
-                return invalid(QStringLiteral("uninstall 不认识的选项：%1").arg(arg));
+                return invalid(i18n("uninstall: unknown option %1").arg(arg));
         }
     } else if (name == QLatin1String("reload")) {
         cmd.kind = Command::Kind::Reload;
@@ -177,7 +180,7 @@ Command parseCommand(const QStringList &arguments)
         cmd.kind = Command::Kind::UninstallDesktop;
         noArguments();
     } else {
-        return invalid(QStringLiteral("不认识的命令：%1").arg(name));
+        return invalid(i18n("Unknown command: %1").arg(name));
     }
     return cmd;
 }

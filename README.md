@@ -1,31 +1,37 @@
 # PinDesk
 
-截一块屏幕，原位贴在桌面上，一直置顶，直到你关掉它。
-C++20 + Qt 6 Widgets + CMake，Linux（KDE Plasma Wayland 为主）和 Windows 共用一套代码。
-可以和 SETUNA2 同时存在，互不读写配置和缓存。
+English | [简体中文](README.zh-CN.md)
 
-本项目由 Claude 制作，按 [MIT](LICENSE) 许可发布。设计时参考了六个开源截图项目，见[参考项目](#参考项目)。
+Capture a region of the screen and pin it to the desktop, in place and always on top, until you close it.
+C++20 + Qt 6 Widgets + CMake, one code base for Linux (mainly KDE Plasma on Wayland) and Windows.
+It can be used next to SETUNA2; neither reads or writes the other's settings or caches.
 
-## 多显示器是怎么处理的
+This project was made by Claude and is released under the [MIT](LICENSE) licence. Six open-source screenshot projects
+were consulted for its design, see [Reference projects](#reference-projects).
 
-Wayland 上的截图工具容易出现两个多显示器问题，这里的做法是从结构上避开它们：
+The menus and messages are English, or Chinese if that is the first language of your system, see [Language](#language).
 
-| 问题 | 原因 | 这里的做法 |
+## How several monitors are handled
+
+Screenshot tools on Wayland tend to have two problems with several monitors. PinDesk is built so that they cannot occur:
+
+| Problem | Cause | What PinDesk does |
 | --- | --- | --- |
-| 只能在主屏幕截图 | 只在"鼠标所在的屏幕"开一个选区窗口，而 Wayland 不告诉程序鼠标在哪，于是总是落到主屏 | **每块显示器各开一个选区窗口**，不需要知道鼠标在哪，在哪块屏上拖就截哪块 |
-| 两块屏的内容挤在一块屏上再截 | 系统只给一张整桌面的图时，把整张图缩小显示在一块屏上 | **每块屏只显示自己的画面，原位、不缩放**；整图按显示器切开后分别显示；切不出来就交给系统自带的选区，绝不显示缩小的整桌面 |
+| Only the primary screen can be captured | One selection window is opened on "the screen with the pointer", but Wayland does not tell a program where the pointer is, so it is always the primary screen | **Every monitor gets its own selection window.** Nobody needs to know where the pointer is: the screen you drag on is the one captured |
+| Both screens are squeezed onto one before the capture | The system only returns one picture of the whole desktop, and that picture is shown scaled down on one screen | **Every screen shows only its own content, in place and unscaled.** The picture is cut into one part per monitor first. If that is not possible, the system's own selection takes over; a scaled-down desktop is never shown |
 
-取图按下面的顺序尝试，`pindesk doctor` 会报告实际用的是哪一种：
+The ways to take the picture are tried in this order; `pindesk doctor` reports which one is really used:
 
-1. **KWin 逐屏原生取图**（KDE Wayland）：每块屏各取一张原始分辨率的图，混合缩放（比如 1.0 + 1.475）下每块屏都是真实像素。
-   需要先运行一次 `pindesk install` 让 KWin 授权。
-2. **Portal 整图按屏切分**（其他 Wayland 桌面，或 KWin 尚未授权时）：系统返回一张整桌面图，按各显示器的位置切开。
-   混合缩放时低缩放的那块屏是合成器放大过的画面，贴图尺寸正确但不是逐像素原图。
-3. **Qt 逐屏取图**（Windows、X11）：`QScreen::grabWindow` 每屏一张。
+1. **KWin, screen by screen** (KDE Wayland): one picture per screen in its native resolution. With mixed scales
+   (such as 1.0 + 1.475) every screen still has its real pixels. KWin has to allow this once, through `pindesk install`.
+2. **Portal, cut per screen** (other Wayland desktops, or while KWin has not allowed it yet): the system returns one
+   picture of the whole desktop, which is cut along the positions of the monitors. With mixed scales the compositor has
+   enlarged the screen with the lower scale, so a pin from there has the right size but not the original pixels.
+3. **Qt, screen by screen** (Windows, X11): one `QScreen::grabWindow` per screen.
 
-## 构建
+## Building
 
-Debian 13 上需要的包：
+Packages needed on Debian 13:
 
 ```bash
 sudo apt install build-essential cmake ninja-build qt6-base-dev liblayershellqtinterface-dev
@@ -43,52 +49,63 @@ cmake --build --preset linux-release
 ctest --preset linux-release
 ```
 
-产物在 `build/linux-release/`：`pindesk` 和 `libpindesk_layershell.so`（KDE 上让贴图置顶、可定位的可选模块，两者放在同一目录即可）。
-没有 LayerShellQt 的系统用 `linux-plain-windows` 预设，或者直接构建——找不到就自动只用普通窗口。
+The results are in `build/linux-release/`: `pindesk` and `libpindesk_layershell.so` (an optional module that lets pins
+stay on top and keep their place on KDE; both just have to be in the same folder).
+On a system without LayerShellQt use the preset `linux-plain-windows`, or simply build: when it is not found, only
+ordinary windows are used.
 
-打 deb 包（在 `build/linux-release` 里；依赖和最低版本由 `dpkg-shlibdeps` 按构建结果算出，需要 `dpkg-dev`）：
+To make a deb package (in `build/linux-release`; `dpkg-shlibdeps` derives the dependencies and minimum versions from the
+build, which needs `dpkg-dev`):
 
 ```bash
 cpack -G DEB
 ```
 
-> 没有 root 权限装开发包时，可以把这些 deb 解包到一个目录，用
-> `cmake --preset linux-release -DCMAKE_PREFIX_PATH=<目录>/usr` 构建。
+> Without root rights to install the development packages, unpack those debs into a folder and build with
+> `cmake --preset linux-release -DCMAKE_PREFIX_PATH=<folder>/usr`.
 
-构建出来的程序只从系统目录加载 Qt，不会记住构建时用的库路径（`install` 会让桌面每次登录都启动它，记住一个
-`/tmp` 之类谁都能写的路径不安全）。用的是装在别处的 Qt 时，加 `-DPINDESK_BUILD_RPATH=ON`。
+The program only loads Qt from the system folders and does not remember the library paths of the build. (After `install`
+the desktop starts it at every login; remembering a path anybody can write to, such as one in `/tmp`, would not be safe.)
+If your Qt is somewhere else, add `-DPINDESK_BUILD_RPATH=ON`.
 
-Windows：装好 Qt 6（MSVC 版）后 `cmake --preset windows-release`、`cmake --build --preset windows-release`，`cpack -G NSIS` 出安装包。
-详细步骤见 [packaging/windows/README.md](packaging/windows/README.md)；验证到什么程度见文末"没有验证的部分"。
+Windows: with Qt 6 (the MSVC version) installed, run `cmake --preset windows-release` and
+`cmake --build --preset windows-release`; `cpack -G NSIS` makes an installer.
+The steps are described in [packaging/windows/README.md](packaging/windows/README.md). How far this has been verified is
+stated in [What has not been verified](#what-has-not-been-verified).
 
-## 安装和快捷键（KDE Plasma Wayland）
+## Installation and shortcuts (KDE Plasma on Wayland)
 
-一条命令装好：
+One command sets everything up:
 
 ```bash
 build/linux-release/pindesk install
 ```
 
-它做四件事，做完会把结果和当前生效的按键打印出来：
+It does four things, then prints the result and the keys now in effect:
 
-1. 在 `~/.local/share/applications/` 写入启动器条目。KWin 据此允许本程序逐屏取图，桌面也据此知道快捷键是谁的
-   （都是按可执行文件的路径认程序，所以换了安装位置要重新运行一次）。
-2. 设置登录时自动启动（`~/.config/autostart/`）。不想要就加 `--no-autostart`，以后也可以在托盘"选项"里开关。
-3. 启动常驻进程，托盘里出现图标。已经在运行的话不会重启，贴图都还在。
-4. 常驻进程向桌面注册全局快捷键：
+1. It writes a launcher entry to `~/.local/share/applications/`. Because of it KWin allows this program to capture screen
+   by screen, and the desktop knows whose shortcuts these are. (Both recognise the program by the path of its executable,
+   so run the command again after moving it.)
+2. It makes the program start at login (`~/.config/autostart/`). Add `--no-autostart` if you do not want that; it can also
+   be switched under "Options" in the tray menu later.
+3. It starts the background process; an icon appears in the tray. A process that is already running is not restarted and
+   keeps its pins.
+4. The background process registers global shortcuts with the desktop:
 
-| 按键 | 作用 |
+| Key | Action |
 | --- | --- |
-| Ctrl+Alt+1 | 截图并贴图 |
-| Ctrl+Alt+2 | 显示或隐藏全部贴图 |
-| Ctrl+Alt+V | 把剪贴板的图片贴出来 |
-| 没有默认按键 | 截图并复制（不贴图）、找回最近关闭的贴图、打开贴图管理窗口 |
+| Ctrl+Alt+1 | Capture and pin |
+| Ctrl+Alt+2 | Show or hide all pins |
+| Ctrl+Alt+V | Pin the image on the clipboard |
+| no default key | Capture to the clipboard (no pin), reopen the last closed pin, open the management window |
 
-**改键**：系统设置 → 键盘 → 快捷键 → "PinDesk"。第一次注册时 KDE 会自己打开这一页，
-可以当场改；以后每次启动沿用你在那里设的按键，不会再弹出。`pindesk doctor` 会列出当前的按键。
+**Changing keys**: System Settings → Keyboard → Shortcuts → "PinDesk". KDE opens this page by itself at the first
+registration, so you can change them right there. Later starts use the keys you set and do not open it again.
+`pindesk doctor` lists the current keys.
 
-默认用 Ctrl+Alt+数字，是为了不占浏览器切换标签页的 Ctrl+1、Ctrl+2，也不和 SETUNA2 抢同一个键。
-想在第一次注册之前换默认键，在 `~/.config/pindesk/pindesk.conf` 里写：
+The defaults are Ctrl+Alt+digit so that the browsers' Ctrl+1 and Ctrl+2 for switching tabs stay free and SETUNA2 is not
+in competition for the same key. To change the defaults before the first registration, write this to
+`~/.config/pindesk/pindesk.conf`:
 
 ```ini
 [shortcuts]
@@ -96,119 +113,169 @@ capture=Meta+Shift+A
 toggle=none
 ```
 
-`none` 表示不要默认键，`enabled=false` 表示完全不向桌面注册（那样仍可在系统设置里把快捷键绑到 `pindesk capture` 等命令上）。
+`none` means no default key. `enabled=false` means that nothing is registered with the desktop at all (you can still bind
+keys to commands such as `pindesk capture` in the system settings).
 
-卸载：
+To uninstall:
 
 ```bash
 build/linux-release/pindesk uninstall
 ```
 
-退出常驻进程，删除启动器条目、自启动和 KDE 里保存的按键。加 `--purge` 连设置和保存的会话一起删：
-只按文件名删程序自己写的那些，目录里有别的文件就留下（目录是指向别处的链接时也一样）。
-另一个图形会话里的 PinDesk 还在用会话目录，或者设置、数据目录有一处没有权限查看时，两样都不删，并说明原因。
+This ends the background process and removes the launcher entry, the start at login and the keys saved in KDE. With
+`--purge` the settings and the saved session are deleted too: only files the program wrote itself, by name; other files in
+the folder stay (also when the folder is a link to somewhere else). If a PinDesk in another graphical session is still
+using the session folder, or there is no permission to look at the settings or the data folder, neither is deleted and
+the reason is given.
 
-### GNOME（Ubuntu 默认桌面，Wayland）
+### GNOME (Ubuntu's default desktop, Wayland)
 
-安装和卸载的命令相同，桌面的规矩不一样：
+The commands are the same, but the desktop has rules of its own:
 
-- **截图授权**：第一次截图时系统会问是否允许 PinDesk 截图。GNOME 只让当前有焦点的程序弹出这个询问，所以屏幕上可能先出现一个小窗口，
-  点它一下就会弹出来（Esc 取消）。允许之后不再询问；选了不允许，以后截图改用系统自带的截图窗口，
-  想改回来到系统设置 → 应用 → PinDesk 里打开。
-- **快捷键**：由桌面弹窗请你确认，确认后才生效。
-- **贴图**：GNOME 没有图层表面，贴图是普通窗口，位置由桌面安排，也不会自动置顶；要置顶就选中贴图按 Alt+Space，在窗口菜单里打开。
-- **托盘**：Ubuntu 自带托盘支持；没有托盘的 GNOME 用 `pindesk manage` 打开管理窗口。
+- **Permission to capture**: at the first capture the system asks whether PinDesk may take screenshots. GNOME only lets
+  the program that has the focus show this question, so a small window may appear first; click it and the question comes
+  up (Esc cancels). Once allowed, it is not asked again. If you refuse, later captures use the system's own screenshot
+  window; to change your mind, go to Settings → Apps → PinDesk.
+- **Shortcuts**: the desktop asks you to confirm them; they work after that.
+- **Pins**: GNOME has no layer surfaces, so pins are ordinary windows. The desktop decides where they appear, and they do
+  not stay on top by themselves: select a pin, press Alt+Space and switch it on in the window menu.
+- **Tray**: Ubuntu comes with tray support. On a GNOME without a tray, `pindesk manage` opens the management window.
 
 ### Windows
 
-Windows 上同样用 `install` / `uninstall`：启动器条目是开始菜单里的快捷方式，自动启动写在当前用户的注册表里。
-全局热键默认一个都不注册，在托盘"选项 → 全局热键…"里设置，保存后立即生效。
+`install` and `uninstall` work on Windows too: the launcher entry is a shortcut in the Start menu, and the start at login
+is stored in the current user's registry. No global hotkey is registered by default; set them under
+"Options → Global hotkeys…" in the tray menu, which takes effect as soon as it is saved.
 
-### 只装一部分
+### Language
 
-只想要其中一步时：`install-desktop` / `uninstall-desktop` 只管启动器条目，直接运行 `pindesk` 只启动常驻进程
-（已有启动器条目时同样会注册快捷键）。
+The program speaks Chinese if that is the first language of the system, and English otherwise. To choose one yourself, write this
+to `~/.config/pindesk/pindesk.conf` and restart the program (`pindesk quit`, then `pindesk`):
 
-## 操作
+```ini
+[ui]
+language=zh_CN
+```
 
-截图时：
+The other value is `en`. On Windows it is the value `language` in the registry under `HKCU\Software\pindesk\pindesk\ui`. KDE's
+shortcut settings keep showing the names from the first registration; `uninstall` and `install` renew them, and the keys go back
+to the defaults. The texts in the source code are English, and all Chinese ones are in `translations/pindesk_zh_CN.ts`.
 
-- 在任意一块屏上拖动，松手就贴图。
-- 松手时按住 Shift：选区留在屏幕上可以微调——拖动移动、拖边角改大小、方向键每次移动 1 个源像素（Ctrl 为 10，Shift 为改大小），
-  Enter 贴图，Ctrl+C 只复制不贴，Esc 取消。
-- 单击不拖动不会产生贴图；Esc、右键或 Alt+F4 取消。框选期间显示器布局变了也会取消。
-- 已有的贴图默认先让开，不会被截进新图里。要把它们留在画面里用 `capture --include-pins`，或在托盘"选项"里打开。
-- 没有 KWin 授权、改走系统截图时，KDE 会在图片目录里留下一张整桌面的图。本程序读完就删掉它，只删这次请求新产生的那个文件；
-  没能删掉，或者不能确认是这次产生的，就留着并提示它在哪里（`doctor` 里也能看到）。想一直留着就在 `~/.config/pindesk/pindesk.conf` 的 `[capture]` 里写 `removePortalFile=false`。
+### Only one part of it
 
-贴图上：
+If you want just one of these steps: `install-desktop` / `uninstall-desktop` only deal with the launcher entry, and running
+`pindesk` without a command only starts the background process (which also registers the shortcuts when there is a
+launcher entry).
 
-- 左键拖动移动，可以一次拖过屏幕交界到另一块屏，两块屏分辨率和缩放不同也一样；滚轮缩放，鼠标下的那一点不动；Ctrl+0 还原；Shift+滚轮调透明度。
-- 双击收起成一小块（显示双击处附近的内容），再双击展开到原来的位置。
-- Ctrl+C 复制原图，Ctrl+S 另存，Esc 关闭；右键有完整菜单。另存时先写临时文件，成功了才替换，失败不会损坏原有文件。
-  打开"另存为"等对话框期间贴图暂时让开，关掉对话框就回来。
-- 用 Alt+F4 或窗口列表关掉的贴图同样算"关闭"，可以撤销。
-- 显示器被拔掉、关掉或改了分辨率、缩放时，贴图会挪到看得见的地方；显示器恢复原样后自动回到原位。期间你自己拖动过的，就留在你放的地方。
-- 关错了：`undo-close` 或托盘"撤销关闭"（保留最近 5 张，最多 64 MiB，只在内存里）。
+## Use
 
-管理窗口（托盘"管理贴图…"或 `manage`）：
+While capturing:
 
-- 在 KDE Wayland 上它永远在贴图上面，贴图不用为它让开。它和贴图是同一类窗口、高一层，所以没有任务栏条目，标题栏是它自己画的：
-  拖标题栏移动（可以拖到另一块屏），拖右下角改大小，关闭按钮、Esc 或 Alt+F4 关掉它，贴图不受影响。
-- 在有鼠标或焦点的那块屏上打开。从它发起的截图结束或取消后，它回到原来的位置。
-- 新贴的、或在列表里双击的贴图如果有一半以上被它挡住，它会往旁边挪一点；双击隐藏着的贴图会让这一张重新显示。
-- 截图和打开对话框期间它和贴图一样暂时让开。
+- Drag on any screen; releasing the button makes the pin.
+- Hold Shift while releasing: the selection stays and can be adjusted. Drag it to move it, drag an edge or a corner to
+  resize it; the arrow keys move it by 1 source pixel (Ctrl: by 10, Shift: resize). Enter pins it, Ctrl+C copies it
+  without a pin, Esc cancels.
+- A click without dragging makes no pin. Esc, the right button or Alt+F4 cancel, and so does a change of the monitor
+  layout during the selection.
+- Pins that are already there step aside by default and do not end up in the new picture. To keep them in it, use
+  `capture --include-pins` or switch it on under "Options" in the tray menu.
+- When KWin has not given permission and the system's screenshot is used instead, KDE leaves a picture of the whole desktop
+  in the pictures folder. The program deletes it after reading it, and only the file made for this request. If it cannot be
+  deleted, or it is not certain that it was made for this request, it stays and you are told where it is (also in `doctor`).
+  To always keep it, write `removePortalFile=false` under `[capture]` in `~/.config/pindesk/pindesk.conf`.
 
-命令行（常驻进程在运行时，这些命令交给它执行）：
+On a pin:
 
-| 命令 | 作用 |
+- Drag with the left button to move it, also across to another screen in one go, even when the two differ in resolution and
+  scale. The wheel zooms, and the point under the pointer stays where it is; Ctrl+0 resets the zoom; Shift+wheel changes the opacity.
+- A double click folds it into a small piece (showing what is around the point you clicked); another one unfolds it in its old place.
+- Ctrl+C copies the original image, Ctrl+S saves it, Esc closes the pin; the right button opens the full menu. Saving writes
+  a temporary file first and replaces the target only when that succeeded, so a failure does not damage an existing file.
+  While a dialog such as "Save as" is open, the pins step aside; they return when it is closed.
+- A pin closed with Alt+F4 or from the window list counts as closed too and can be brought back.
+- When a monitor is unplugged, switched off or changes its resolution or scale, its pins move to where they can be seen.
+  When the monitor is back as it was, they return, except those you have dragged yourself in the meantime.
+- Closed one by mistake? `undo-close` or "Undo close" in the tray menu (the last 5, at most 64 MiB, in memory only).
+
+Management window ("Manage pins…" in the tray menu, or `manage`):
+
+- On KDE Wayland it is always above the pins, which do not have to step aside for it. It is the same kind of window as they
+  are, one layer higher. It therefore has no task bar entry and draws its own title bar: drag that to move the window (also
+  to another screen), drag the lower right corner to resize it. The close button, Esc or Alt+F4 close it without affecting the pins.
+- It opens on the screen that has the pointer or the focus. After a capture started from it has ended or been cancelled, it
+  returns to where it was.
+- If it covers more than half of a pin that is new or that you double-click in the list, it moves aside a little.
+  Double-clicking a hidden pin shows that one again.
+- Like the pins, it steps aside during a capture and while a dialog is open.
+
+Command line (while the background process is running, it carries out these commands):
+
+| Command | Action |
 | --- | --- |
-| `capture [--copy] [--copy-only] [--include-pins]` | 框选并贴图 / 同时复制 / 只复制 / 让已有贴图留在画面里 |
-| `pin <图片>...`、`paste` | 把图片文件、剪贴板里的图片贴出来 |
-| `toggle` | 隐藏全部贴图；再按一次恢复刚才隐藏的那些（期间新建的贴图不受影响） |
-| `undo-close` | 找回最近关闭的一张 |
-| `manage` | 打开贴图管理窗口 |
-| `list [--json]`、`save <序号> <文件>`、`close <序号\|all>` | 列出、导出、关闭 |
-| `doctor [--json]` | 报告实际的取图方式、贴图窗口方式、各显示器和快捷键状态 |
-| `install [--no-autostart]`、`uninstall [--purge]` | 一次装好 / 全部卸掉，见上一节 |
-| `cancel`、`quit`、`clear-session`、`install-desktop`、`uninstall-desktop` | |
+| `capture [--copy] [--copy-only] [--include-pins]` | Select and pin / copy as well / only copy / keep existing pins in the picture |
+| `pin <image>...`, `paste` | Pin image files or the image on the clipboard |
+| `toggle` | Hide all pins; again: show those that were just hidden (pins made in between are not affected) |
+| `undo-close` | Reopen the pin closed last |
+| `manage` | Open the management window |
+| `list [--json]`, `save <number> <file>`, `close <number\|all>` | List, export, close |
+| `doctor [--json]` | Report the capture method and the kind of pin windows really in use, the monitors and the shortcuts |
+| `install [--no-autostart]`, `uninstall [--purge]` | Set everything up / remove everything, see the previous section |
+| `cancel`, `quit`, `clear-session`, `install-desktop`, `uninstall-desktop` | |
 
-退出码：0 成功，1 失败，2 用法错误，3 常驻进程没有运行，4 正在截图。
+Exit codes: 0 success, 1 failure, 2 wrong usage, 3 the background process is not running, 4 a capture is in progress.
 
-## 恢复未关闭的贴图
+## Restoring pins that were not closed
 
-"下次启动时恢复未关闭的贴图"默认关闭，在托盘"选项"里打开；数据在 `~/.local/share/pindesk/pindesk/session/v1/`。
+"Restore unclosed pins at the next start" is off by default and can be switched on under "Options" in the tray menu. The data
+is in `~/.local/share/pindesk/pindesk/session/v1/`.
 
-- 清除本地会话（托盘、管理窗口或 `clear-session`）只删这里由程序写的、文件名完全对得上的文件；你导出的图片，
-  或放在同一目录里的副本（比如 `…-copy.png`）都不动。清除之后本次运行不再写回，
-  "恢复"开关本身不变，下次启动后照常保存；想马上恢复保存，取消勾选托盘里的"本次运行不保存会话"。
-  有文件删不掉时列出是哪些。图片目录读不出来、或会话目录正被另一个 PinDesk 使用时，什么都不删并报告失败，保存照常继续。
-- 会话索引损坏、读不出来或来自更新的版本时，本次运行不写也不删这里的任何文件，并给出提示；确认不要了再用"清除本地会话"。
-- 个别图片读不出来时（包括图片目录一时进不去）跳过那一张，文件和记录都留着，下次启动再试。只有确认图片文件不存在，才去掉它的记录。
-- 某张贴图的记录里有不合理的值时，只把那几项换成默认值，贴图照样恢复，并给出提示。位置落在屏幕外的会被拉回屏幕里。
-- 同一用户同时开两个图形会话时，只有先启动的那个读写会话目录，另一个的贴图只留在内存里，等前一个退出后再一起保存。
-- 以上这些提示，以及没能写入磁盘的原因，在管理窗口和 `doctor` 里都能再看到；没写进磁盘时从托盘退出会先问一声，
-  `quit` 会把原因打印出来；关掉最后一张却没能从会话里去掉时也一样，因为它下次启动可能又出现。
+- Clearing the local session (tray menu, management window or `clear-session`) only deletes files the program wrote there, whose
+  names match exactly. Pictures you exported and copies you put into the same folder (such as `…-copy.png`) stay. Nothing is
+  written there again during this run, while the "restore" switch itself does not change: saving resumes at the next start. To
+  resume at once, untick "Do not save the session during this run" in the tray menu.
+  Files that cannot be deleted are listed. If the folder of images cannot be read, or another PinDesk is using the session
+  folder, nothing is deleted, the failure is reported and saving goes on as before.
+- If the index of the session is damaged, unreadable or from a newer version, nothing there is written or deleted during this
+  run, and you are told. When you are sure you do not need it any more, use "Clear local session".
+- If single images cannot be read (also when the folder is temporarily inaccessible), they are skipped; the file and its
+  record stay and are tried again at the next start. A record is only dropped when its image file certainly does not exist.
+- If the record of a pin contains unreasonable values, only those are replaced by defaults; the pin is restored and you are
+  told. A position outside the screen is moved back onto it.
+- If the same user has two graphical sessions open, only the one started first reads and writes the session folder. The pins of
+  the other one stay in memory and are saved once the first one has ended.
+- All these messages, and the reason why something could not be written to disk, can be seen again in the management window and
+  in `doctor`. If something has not been written, quitting from the tray asks first and `quit` prints the reason. The same goes
+  for a last pin that was closed but could not be removed from the session, because it may come back at the next start.
 
-## 贴图窗口的两种方式
+## The two kinds of pin windows
 
-- **图层表面**（KDE Plasma Wayland，装了 LayerShellQt 时）：每张贴图是一个 layer-shell 表面，置顶、位置由程序决定，不需要任何 KWin 规则。
-  拖动时，按下鼠标的那个窗口留在原地继续接收鼠标（所以坐标始终准确），由一个不接收输入的影子窗口跟着鼠标走，松手时贴图落到终点。
-- **普通窗口**（Windows、X11、其他 Wayland 桌面，或 `PINDESK_LAYER_SHELL=0`）：Windows 和 X11 上程序自己置顶和定位；
-  Wayland 上普通窗口不能自己定位也不能自己置顶，位置由桌面决定，GNOME 上在窗口菜单（Alt+Space）里置顶，KDE 上需要导入 `packaging/linux/PinDesk.kwinrule`
-  （系统设置 → 窗口管理 → 窗口规则 → 导入）。里面有两条规则，贴图和管理窗口各一条；0.3.0 之前导入过的要重新导入一次，
-  否则贴图可能挡住管理窗口。这种方式下管理窗口是带系统标题栏的普通窗口，点到贴图时贴图会到它前面，再打开一次它就回到最前。
+- **Layer surfaces** (KDE Plasma on Wayland with LayerShellQt): every pin is a layer-shell surface. The program itself keeps it on
+  top and decides where it is; no KWin rule is needed. During a drag the window that received the button press stays where it is
+  and keeps receiving the pointer, so the coordinates are always exact. A shadow window that takes no input follows the pointer,
+  and the pin lands where you let go.
+- **Ordinary windows** (Windows, X11, other Wayland desktops, or `PINDESK_LAYER_SHELL=0`): on Windows and X11 the program keeps
+  them on top and positions them itself. On Wayland an ordinary window can do neither: the desktop decides where it appears. To
+  keep it on top, use the window menu (Alt+Space) on GNOME, or import `packaging/linux/PinDesk.kwinrule` on KDE (System Settings →
+  Window Management → Window Rules → Import). The file has two rules, one for the pins and one for the management window. If you
+  imported it earlier, import it again, or pins may cover the management window. In this mode the management window is an
+  ordinary window with the system's title bar: a pin you click comes in front of it, and opening it again brings it back to the front.
 
-用图层表面时，万一某个窗口没能成为图层表面，它就按普通窗口显示和拖动（选区改用全屏窗口），`doctor` 会说明。
+If a window cannot become a layer surface after all, it is shown and dragged like an ordinary window (the selection then uses
+full-screen windows), and `doctor` says so.
 
-## 测试
+## Tests
 
-单元测试（`ctest`）覆盖坐标换算、整图按屏切分、贴图放置、贴图集合、会话读写、图片读写、快捷键的按键写法、选区交互；
-`test_program` 在独立的 HOME 里不带桌面地启动真正的程序，检查导出失败、索引损坏、目录读不出来、坐标被改坏、清除会话、卸载、
-两个图形会话并存时不丢数据。
+The unit tests (`ctest`) cover coordinate conversion, cutting the picture per screen, placing pins, the set of pins, reading
+and writing the session and images, the notation of shortcuts, the selection, and that every text has a Chinese translation.
+`test_program` starts the real program with a HOME of its own and no desktop. It checks that no data is lost when an export
+fails, the index is damaged, a folder cannot be read, coordinates are corrupted, the session is cleared, the program is
+uninstalled or two graphical sessions run at the same time.
 
-桌面测试在一个**隔离的嵌套 KWin** 里跑，不碰真实桌面：自己的 D-Bus 会话、两块虚拟屏（1280×800@1.0 和 1280×800@1.5）、
-私有的 HOME；管理窗口的操作在只剩一块屏时逐个验证，因为有第二块屏时 KWin 会把窗口挪到空的那块上，看不出遮挡。输入用 KWin 的 fake-input 协议注入，屏幕上实际显示的内容用 KWin 的截图接口读回来逐像素比对。
+The desktop tests run in an **isolated, nested KWin** and do not touch the real desktop. They have a D-Bus session of their own, two
+virtual screens (1280×800@1.0 and 1280×800@1.5) and a private HOME. What the management window does is checked with only one
+screen left, because with a second one KWin moves windows to the empty screen and overlaps would go unnoticed. Input is injected
+through KWin's fake-input protocol; what is really on the screen is read back through KWin's screenshot interface and compared
+pixel by pixel.
 
 ```bash
 python3 tests/desktop/run_nested.py
@@ -222,62 +289,76 @@ python3 tests/desktop/run_nested.py --restricted
 python3 tests/desktop/run_nested.py --real-portal
 ```
 
-第一条是全部常规场景，取图门户和快捷键门户用一个模拟的服务代替，由测试扮演"桌面"（报告按键按下、改键）。
-其中 `gnome-` 开头的几个场景让它照 GNOME Shell 的规则办事：没有焦点就拒绝询问授权，并记住用户允许还是不允许。
-第二条保留 KWin 的权限检查，验证"未授权时退回 Portal、`install-desktop` 之后获得授权"。
-第三条不用模拟服务：在嵌套会话里启动系统自己的 xdg-desktop-portal、KDE 的门户后端和快捷键服务，
-`install` 之后真的按下 Ctrl+Alt+1、Ctrl+Alt+2，再 `uninstall` 检查 KDE 里的按键已经清掉；另外对贴图和选区真的按 Alt+F4。
-需要 `kwin_wayland`、`kscreen-doctor`、`dbus-run-session` 和 python3 的 `dbus`、`gi` 模块。
+The first command runs all normal scenarios. A stand-in service replaces the screenshot and shortcut portals, and the test plays
+the part of the desktop (it reports pressed keys and changes bindings). In the scenarios whose names begin with `gnome-`, the
+stand-in follows the rules of GNOME Shell: it refuses to ask for permission without the focus and remembers whether the user
+allowed it.
+The second one keeps KWin's permission checks on and verifies that the program falls back to the portal without permission and
+gets it after `install-desktop`.
+The third one uses no stand-in. It starts the system's own xdg-desktop-portal, KDE's portal backend and KDE's shortcut service in
+the nested session, really presses Ctrl+Alt+1 and Ctrl+Alt+2 after `install`, and checks after `uninstall` that the keys are gone
+from KDE. It also really presses Alt+F4 on pins and on the selection.
+They need `kwin_wayland`, `kscreen-doctor`, `dbus-run-session` and the Python 3 modules `dbus` and `gi`.
 
-环境变量：`PINDESK_CAPTURE_BACKEND=kwin|portal|qt` 强制取图方式，`PINDESK_LAYER_SHELL=0|1` 强制贴图窗口方式。
+Environment variables: `PINDESK_CAPTURE_BACKEND=kwin|portal|qt` forces the capture method, `PINDESK_LAYER_SHELL=0|1` the kind of
+pin windows.
 
-## 没有验证的部分
+## What has not been verified
 
-- **Windows**：0.2.0 加上现在的 Windows 集成部分（开始菜单、自启动、热键设置）在 Windows 上编译并实测过（MSVC 2022 + Qt 6.8.3）。
-  合入 0.3.0 之后还没有在 Windows 上重新编译和运行，只在 Linux 上用接口替身检查过类型，并跑过热键设置、自启动和设置删除的逻辑。
-- **X11**：没有运行过。
-- **真实 portal 的取图**：Portal 取图这条路是用一个模拟的 portal 服务测的（它返回嵌套 KWin 的整桌面图）；
-  真实的 KDE portal 返回的图是否就是这个形状，没有确认。全局快捷键和应用身份登记则用真实的 portal 测过（见上）。
-- **真实桌面会话**：自动化的逐像素比对都在嵌套的虚拟双屏里完成。实际的 2560×1440@1.0 + 3840×2160@1.475 双屏上
-  只手动截过几次图（两块屏都截过，走的是 KWin 逐屏取图）、运行过 `install`（快捷键已登记）。拔插显示器、
-  登录后自动启动（要真的注销再登录）没有在真实会话里试过，后者在嵌套环境里也无法测。
-- **GNOME**：授权、快捷键和窗口方面的改动来自在 Ubuntu 26 的 GNOME 桌面上的测试，当时的程序是 0.1 版。
-  合入 0.3.0 之后只在嵌套的 KWin 里用模拟 GNOME 规则的服务测过，没有在真正的 GNOME 上重新运行。
-- **其他 Wayland 桌面**（Sway、Hyprland 等）：没有运行过。
-- **deb 包**：能生成、内容和依赖检查过，没有实际安装。
+- **Windows**: version 0.2.0 with the present Windows integration (Start menu, start at login, hotkey settings) was compiled and
+  tested on Windows (MSVC 2022 + Qt 6.8.3). Since it was merged into 0.3.0 it has not been compiled or run on Windows again. On
+  Linux its types were checked against stand-ins for the Windows interfaces, and the logic of the hotkey settings, the start at
+  login and the removal of the settings was run.
+- **X11**: never run.
+- **Captures through the real portal**: this path was tested with a stand-in portal that returns the nested KWin's whole desktop.
+  Whether the real KDE portal returns a picture of this shape has not been confirmed. Global shortcuts and the registration of the
+  program's identity were tested with the real portal (see above).
+- **A real desktop session**: the automatic pixel comparisons all run on two nested virtual screens. On a real pair of screens,
+  2560×1440@1.0 + 3840×2160@1.475, only a few captures were made by hand (on both screens, through KWin screen by screen) and
+  `install` was run (the shortcuts are registered). Plugging monitors in and out and the start at login (which needs a real
+  logout and login) have not been tried in a real session; the latter cannot be tested in the nested one either.
+- **GNOME**: the changes for permission, shortcuts and windows come from tests on the GNOME desktop of Ubuntu 26, with version 0.1
+  of the program. Since they were merged into 0.3.0 they have only been tested in the nested KWin with a stand-in that follows
+  GNOME's rules, not on a real GNOME again.
+- **Other Wayland desktops** (Sway, Hyprland and so on): never run.
+- **The deb package**: it can be made, and its content and dependencies were checked, but it has not been installed.
 
-## 已知限制
+## Known limitations
 
-- 一次只能在一块屏上框选，选区不能跨屏。
-- 单张图片解码后最多 1 GB，再大会提示"图片太大"。
-- 屏幕的缩放变了以后，已有贴图保持逻辑尺寸（和其他窗口一样跟着变大变小）；再打开图片按 Qt 报告的缩放显示，
-  小数缩放会被它取整，在这块屏上截过一次图后就准确了。
-- 普通窗口模式下，桌面注销时可能逐个关掉贴图窗口，和手动关闭分不出来，所以这样关掉的贴图在 20 秒内仍会留在保存的会话里。
-- 贴图可以大部分移出屏幕，但至少留 24 个逻辑像素在屏幕内，免得找不回来。
-- 用同一个启动器条目名：如果同时装了 deb 又对构建目录里的程序运行 `install`，用户级条目会盖住系统级的，
-  `/usr/bin` 里的那份就失去 KWin 授权。用 `uninstall` 删掉用户级条目即可恢复。
-- 全局快捷键由桌面保管，本程序只在第一次注册时提出默认键。默认键如果已被别的程序占用，KDE 会让那一项空着，
-  `doctor` 里显示为"还没有按键"，到系统设置里另选一个即可。
-- 没有启动器条目时不注册全局快捷键：桌面按启动器条目认程序，否则从终端启动时按键会被记到终端程序名下。
+- A selection is made on one screen at a time and cannot span several.
+- An image may take up at most 1 GB when decoded; for a larger one you are told that it is too large.
+- When the scale of a screen changes, existing pins keep their logical size (they grow and shrink like other windows). Images
+  opened later use the scale reported by Qt, which rounds fractional scales; after one capture on that screen the value is exact.
+- With ordinary windows, the desktop may close the pins one by one at logout, which looks the same as closing them by hand. Pins
+  closed that way therefore stay in the saved session for another 20 seconds.
+- A pin can be moved mostly off the screen, but at least 24 logical pixels stay on it so that it can be found again.
+- The launcher entry has one name: if the deb is installed and you also run `install` from a build folder, the user's entry
+  replaces the system's, and the program in `/usr/bin` loses KWin's permission. `uninstall` removes the user's entry and restores it.
+- Global shortcuts are kept by the desktop; the program only proposes default keys at the first registration. If another program
+  already has such a key, KDE leaves that action without one and `doctor` lists it as having no key. Choose another one in the
+  system settings.
+- Without a launcher entry no global shortcuts are registered: the desktop recognises programs by their entry, and when started
+  from a terminal the keys would be filed under the terminal program.
 
-## 参考项目
+## Reference projects
 
-动手之前读过下面六个项目的源码，对照它们的行为和做法。代码是重新写的，没有复制它们的源码、图标或文案。
+Before starting, the source code of the six projects below was read to compare their behaviour and approaches. The code here was
+written from scratch; none of their source code, icons or texts was copied.
 
-| 项目 | 是什么 | 许可证 | 这里参考了什么 |
+| Project | What it is | Licence | What was taken from it |
 | --- | --- | --- | --- |
-| [SETUNA2](https://github.com/tylearymf/SETUNA2)（tylearymf 维护的高分屏版本） | Windows 截图贴图工具，C# | MIT，© 2019 tylearymf | 核心用法：框选松手就原位贴图；双击收起成点击处附近的一小块，再双击展开 |
-| [ScreenCapture](https://github.com/xland/ScreenCapture) | Windows 截图、标注、钉图工具，C++ | MIT，© 2020–2026 ThorVG Project（以其 LICENSE 文件为准） | 贴图以鼠标所在点为中心缩放 |
-| [ScreenRecorder](https://github.com/xland/ScreenRecorder) | Windows 录屏工具，C++ | MIT，© 2026 liulun | 选区里区分"点一下"和"拖动"，手抖不会误截 |
-| [LongCapture](https://github.com/xland/LongCapture) | Windows 长截图工具，C++ | MIT，© 2026 liulun | 在工作区内左右避让的摆放方式，用于"移到旁边"和避开已有贴图 |
-| [Flameshot](https://github.com/flameshot-org/flameshot) | 跨平台截图标注工具，C++ / Qt | GPL-3.0-or-later | 多显示器共用一次截图会话；贴图、复制、保存可以组合；单一常驻进程 |
-| [Shutter](https://github.com/shutter-project/shutter) | Linux 截图工具，Perl / GTK | GPL-3.0-or-later | Wayland 上经系统门户取图，无法确定目标时交给用户重新选，不猜 |
+| [SETUNA2](https://github.com/tylearymf/SETUNA2) (the high-DPI version maintained by tylearymf) | Screenshot pinning tool for Windows, C# | MIT, © 2019 tylearymf | The basic use: releasing the button pins the selection in place; a double click folds it into a small piece around that point, another one unfolds it |
+| [ScreenCapture](https://github.com/xland/ScreenCapture) | Tool for screenshots, annotations and pins for Windows, C++ | MIT, © 2020–2026 ThorVG Project (as stated in its LICENSE file) | Zooming a pin around the point under the pointer |
+| [ScreenRecorder](https://github.com/xland/ScreenRecorder) | Screen recorder for Windows, C++ | MIT, © 2026 liulun | Telling a click from a drag in the selection, so that a shaky hand does not make a capture |
+| [LongCapture](https://github.com/xland/LongCapture) | Scrolling screenshot tool for Windows, C++ | MIT, © 2026 liulun | Placing something to the left or right within the work area, used for "move aside" and for avoiding existing pins |
+| [Flameshot](https://github.com/flameshot-org/flameshot) | Cross-platform screenshot and annotation tool, C++ / Qt | GPL-3.0-or-later | One capture session for all monitors; pinning, copying and saving can be combined; a single background process |
+| [Shutter](https://github.com/shutter-project/shutter) | Screenshot tool for Linux, Perl / GTK | GPL-3.0-or-later | Capturing through the system's portal on Wayland, and letting the user choose again instead of guessing when the target is unclear |
 
-这些项目里的标注、录屏、长截图和窗口重截，PinDesk 目前都没有实现。
+Their annotations, screen recording, scrolling screenshots and recapturing of windows are not implemented in PinDesk.
 
-## 许可证
+## Licence
 
-PinDesk 按 [MIT 许可证](LICENSE)发布，© 2026 喻斌强。每个源码文件头有 SPDX 标记。
+PinDesk is released under the [MIT licence](LICENSE), © 2026 EvangeYu. Every source file has an SPDX header.
 
-运行时动态链接 Qt 6（LGPL-3.0）、LayerShellQt（LGPL-3.0-or-later，可选）和 libwayland-client（MIT），
-它们的说明和分发时的注意事项见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+It links dynamically to Qt 6 (LGPL-3.0), LayerShellQt (LGPL-3.0-or-later, optional) and libwayland-client (MIT).
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) describes them and what to observe when distributing the program.

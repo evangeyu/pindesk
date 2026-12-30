@@ -1,9 +1,10 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // KDE Plasma (and other layer-shell compositors): each pin is its own layer surface
 // on one output, above normal windows, placed by margins from the output's corner.
 #pragma once
 
+#include "core/i18n.h"
 #include "platform/linux/layer_shell_api.h"
 #include "platform/window_backend.h"
 
@@ -19,7 +20,7 @@ public:
     // Returns null and says why when the module cannot be used.
     static std::unique_ptr<LayerShellWindowBackend> tryCreate(QString *whyNot);
 
-    QString name() const override { return QStringLiteral("KDE 层窗口（LayerShellQt，每张贴图一个）"); }
+    QString name() const override { return i18n("KDE layer windows (LayerShellQt, one per pin)"); }
     bool canPosition(const QWidget *window = nullptr) const override { return layerShell(window); }
     bool keepsAbove() const override { return !m_pinRefused; }
     bool layerShell(const QWidget *window = nullptr) const override;

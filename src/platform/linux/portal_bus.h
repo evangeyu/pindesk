@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // What every xdg-desktop-portal client of this program shares: one bus connection that
 // has told the portal which application it belongs to, and the Request/Response pattern.

@@ -1,7 +1,8 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "platform/linux/portal_shortcuts.h"
 
+#include "core/i18n.h"
 #include "platform/linux/portal_bus.h"
 #include "platform/platform.h"
 
@@ -117,7 +118,8 @@ void PortalShortcuts::begin()
             if (portal::unitNamedAfterApplication())
                 createSession();
             else
-                fail(QStringLiteral("这个桌面的门户服务认不出从终端启动的程序，请从启动器启动或设为登录时自动启动"));
+                fail(i18n("the portal of this desktop does not recognise programs started from a terminal; start it from the launcher or "
+                          "at login"));
             break;
         case portal::Identity::NoService:
             // Right after login the portal may not be answering yet.
@@ -130,7 +132,7 @@ void PortalShortcuts::begin()
                     begin();
                 });
             } else {
-                fail(QStringLiteral("这个桌面没有 xdg-desktop-portal 服务"));
+                fail(i18n("this desktop has no xdg-desktop-portal service"));
             }
             break;
         case portal::Identity::Refused:
@@ -149,8 +151,8 @@ void PortalShortcuts::begin()
             }
             [[fallthrough]];
         default:
-            fail(QStringLiteral("桌面不认识本程序（%1）。运行 pindesk install 安装启动器条目后即可")
-                     .arg(detail.isEmpty() ? QStringLiteral("没有启动器条目") : detail));
+            fail(i18n("the desktop does not know this program (%1). Run pindesk install to install the launcher entry")
+                     .arg(detail.isEmpty() ? i18n("no launcher entry") : detail));
             break;
         }
     });
@@ -190,18 +192,18 @@ void PortalShortcuts::createSession()
         if (generation != m_generation)
             return;
         if (!delivered) {
-            fail(QStringLiteral("这个桌面的门户不提供全局快捷键（%1）").arg(error));
+            fail(i18n("the portal of this desktop offers no global shortcuts (%1)").arg(error));
             return;
         }
         if (response != 0) {
-            fail(QStringLiteral("桌面拒绝了全局快捷键会话"));
+            fail(i18n("the desktop refused the session for global shortcuts"));
             return;
         }
         // Specified as a string, sent as an object path by some implementations.
         const QVariant handle = results.value(QStringLiteral("session_handle"));
         m_session = handle.userType() == qMetaTypeId<QDBusObjectPath>() ? handle.value<QDBusObjectPath>().path() : handle.toString();
         if (m_session.isEmpty()) {
-            fail(QStringLiteral("桌面没有返回全局快捷键会话"));
+            fail(i18n("the desktop did not return a session for global shortcuts"));
             return;
         }
         QDBusConnection connection = portal::bus();
@@ -274,11 +276,11 @@ void PortalShortcuts::bindShortcuts()
         if (generation != m_generation)
             return;
         if (!delivered) {
-            fail(QStringLiteral("向桌面注册快捷键失败（%1）").arg(error));
+            fail(i18n("registering the shortcuts with the desktop failed (%1)").arg(error));
             return;
         }
         if (response != 0) {
-            fail(QStringLiteral("没有在桌面的确认窗口里同意注册快捷键"));
+            fail(i18n("the shortcuts were not confirmed in the desktop's window"));
             return;
         }
         becomeActive(results.value(QStringLiteral("shortcuts")));

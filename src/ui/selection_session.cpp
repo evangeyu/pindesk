@@ -1,7 +1,8 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "ui/selection_session.h"
 
+#include "core/i18n.h"
 #include "ui/selection_overlay.h"
 
 #include <QGuiApplication>
@@ -43,7 +44,7 @@ int SelectionSession::start()
             }
         }
         if (!screen) {
-            m_notes.append(QStringLiteral("屏幕 %1 在取图后不见了，已跳过").arg(frame.screenName));
+            m_notes.append(i18n("Screen %1 disappeared after the capture and was skipped").arg(frame.screenName));
             continue;
         }
         if (frame.image.isNull() || frame.logicalSize.isEmpty())
@@ -80,7 +81,7 @@ int SelectionSession::start()
 
     for (QScreen *s : screens) {
         if (!covered.contains(s->name()))
-            m_notes.append(QStringLiteral("屏幕 %1 没有取到图，这块屏上不能框选").arg(s->name()));
+            m_notes.append(i18n("There is no picture of screen %1; nothing can be selected there").arg(s->name()));
     }
 
     // Unplugging a screen in the middle of a selection ends the round without a pin.

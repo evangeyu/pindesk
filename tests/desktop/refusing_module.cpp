@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // Stands in for the LayerShellQt module in tests/desktop/run_nested.py: it accepts the trial at
 // the start and refuses every window after that.

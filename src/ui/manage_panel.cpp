@@ -1,8 +1,9 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "ui/manage_panel.h"
 
 #include "core/geometry.h"
+#include "core/i18n.h"
 #include "platform/window_backend.h"
 
 #include <QEvent>
@@ -48,7 +49,7 @@ public:
     {
         setFixedSize(16, 16);
         setCursor(Qt::SizeFDiagCursor);
-        setToolTip(QStringLiteral("拖动调整大小"));
+        setToolTip(i18n("Drag to resize"));
     }
 
 protected:
@@ -77,7 +78,7 @@ ManagePanel::ManagePanel(PinManager *pins, WindowBackend *backend, QScreen *scre
                   repaint();
               }})
 {
-    setWindowTitle(QStringLiteral("PinDesk · 贴图管理"));
+    setWindowTitle(i18n("PinDesk · Manage pins"));
 
     auto *layout = new QVBoxLayout(this);
     m_title = new QWidget;
@@ -92,18 +93,18 @@ ManagePanel::ManagePanel(PinManager *pins, WindowBackend *backend, QScreen *scre
     close->setIcon(style()->standardIcon(QStyle::SP_TitleBarCloseButton));
     close->setAutoRaise(true);
     close->setFocusPolicy(Qt::NoFocus);
-    close->setToolTip(QStringLiteral("关闭这个窗口（Esc），贴图不受影响"));
+    close->setToolTip(i18n("Close this window (Esc); the pins are not affected"));
     connect(close, &QToolButton::clicked, this, &QWidget::hide);
     title->addWidget(caption, 1);
     title->addWidget(close);
     m_title->installEventFilter(this);
     layout->addWidget(m_title);
     auto *top = new QHBoxLayout;
-    auto *capture = new QPushButton(QStringLiteral("截图并贴图"));
-    auto *paste = new QPushButton(QStringLiteral("粘贴为贴图"));
-    auto *open = new QPushButton(QStringLiteral("从文件贴图…"));
+    auto *capture = new QPushButton(i18n("Capture and pin"));
+    auto *paste = new QPushButton(i18n("Paste as pin"));
+    auto *open = new QPushButton(i18n("Pin from file…"));
     m_toggle = new QPushButton;
-    m_undo = new QPushButton(QStringLiteral("撤销关闭"));
+    m_undo = new QPushButton(i18n("Undo close"));
     top->addWidget(capture);
     top->addWidget(paste);
     top->addWidget(open);
@@ -127,10 +128,10 @@ ManagePanel::ManagePanel(PinManager *pins, WindowBackend *backend, QScreen *scre
     layout->addWidget(m_list, 1);
 
     auto *bottom = new QHBoxLayout;
-    m_copy = new QPushButton(QStringLiteral("复制"));
-    m_save = new QPushButton(QStringLiteral("另存为…"));
-    m_close = new QPushButton(QStringLiteral("关闭这张"));
-    auto *clear = new QPushButton(QStringLiteral("清除本地会话"));
+    m_copy = new QPushButton(i18n("Copy"));
+    m_save = new QPushButton(i18n("Save as…"));
+    m_close = new QPushButton(i18n("Close this pin"));
+    auto *clear = new QPushButton(i18n("Clear local session"));
     bottom->addWidget(m_copy);
     bottom->addWidget(m_save);
     bottom->addWidget(m_close);
@@ -206,14 +207,15 @@ QPoint ManagePanel::reachable(const QPoint &pos, const QSize &area) const
     return QPoint(to.x(), std::max(0, to.y()));
 }
 
-// Never larger than its screen, or its lower edge and the corner to resize it could not be reached.
+// Never larger than its screen and all of it there, or the corner to resize it could not be reached.
 void ManagePanel::fitScreen()
 {
     if (!m_screen)
         return;
     const QSize area = m_screen->geometry().size();
     resize(size().boundedTo(area));  // the layout keeps the least size it needs
-    m_pos = reachable(m_pos, area);
+    m_pos = QPoint(std::clamp(m_pos.x(), 0, std::max(0, area.width() - width())),
+                   std::clamp(m_pos.y(), 0, std::max(0, area.height() - height())));
     if (m_ownFrame) {
         m_backend->movePin(this, m_screen, m_pos);
         update();
@@ -321,7 +323,7 @@ void ManagePanel::setStatusText(const QString &text)
 void ManagePanel::requestPasteWhenActive()
 {
     m_pastePending = true;
-    m_hint->setText(QStringLiteral("这个桌面只把剪贴板交给有焦点的窗口：点一下本窗口，或在这里按 Ctrl+V。"));
+    m_hint->setText(i18n("This desktop only gives the clipboard to the window with the focus: click this window, or press Ctrl+V here."));
     m_hint->show();
     if (isActiveWindow()) {
         m_pastePending = false;
@@ -343,7 +345,7 @@ void ManagePanel::updateButtons()
     m_save->setEnabled(has);
     m_close->setEnabled(has);
     if (m_pins) {
-        m_toggle->setText(m_pins->anyUserHidden() ? QStringLiteral("显示全部") : QStringLiteral("隐藏全部"));
+        m_toggle->setText(m_pins->anyUserHidden() ? i18n("Show all") : i18n("Hide all"));
         m_toggle->setEnabled(m_pins->count() > 0);
         m_undo->setEnabled(m_pins->closedCount() > 0);
     }
@@ -424,7 +426,7 @@ void ManagePanel::rebuild()
         ++index;
         QString label = QStringLiteral("%1 · %2×%3").arg(index).arg(s->image.width()).arg(s->image.height());
         if (m_pins->isUserHidden(id))
-            label += QStringLiteral(" · 已隐藏");
+            label += i18n(" · hidden");
         // The list shows the whole image, also for a collapsed pin.
         auto *item = new QListWidgetItem(QIcon(thumbnail(id, s->image)), label);
         item->setData(Qt::UserRole, id.toString());

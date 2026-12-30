@@ -1,6 +1,8 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "storage/image_files.h"
+
+#include "core/i18n.h"
 
 #include <QFileInfo>
 #include <QImageReader>
@@ -28,7 +30,8 @@ QImage readImage(const QString &path, QString *error)
     const QSize size = header.size();
     const qint64 bits = header.imageFormat() == QImage::Format_Invalid ? 32 : QImage::toPixelFormat(header.imageFormat()).bitsPerPixel();
     if (size.isValid() && qint64(size.width()) * size.height() * bits / 8 > qint64(kReadLimitMb) << 20)
-        *error = QStringLiteral("图片太大（%1×%2 像素），解码需要的内存超过 %3 MB").arg(size.width()).arg(size.height()).arg(kReadLimitMb);
+        *error = i18n("The image is too large (%1×%2 pixels): decoding it needs more than %3 MB of memory")
+                     .arg(size.width()).arg(size.height()).arg(kReadLimitMb);
     return image;
 }
 
@@ -42,7 +45,7 @@ bool exportImage(const QImage &image, const QString &path, QString *error)
     const QString target = exportPath(path);
     auto fail = [&](const QString &why) {
         if (error)
-            *error = QStringLiteral("无法保存到 %1：%2").arg(target, why);
+            *error = i18n("Cannot save to %1: %2").arg(target, why);
         return false;
     };
 
@@ -50,7 +53,7 @@ bool exportImage(const QImage &image, const QString &path, QString *error)
     // truncates that file first and only then finds out that it cannot write the format.
     const QByteArray format = QFileInfo(target).suffix().toLower().toLatin1();
     if (!QImageWriter::supportedImageFormats().contains(format))
-        return fail(QStringLiteral("不支持的图片格式 .%1").arg(QFileInfo(target).suffix()));
+        return fail(i18n("Unsupported image format .%1").arg(QFileInfo(target).suffix()));
 
     QSaveFile file(target);  // writes next to the target, commit() renames over it
     if (!file.open(QIODevice::WriteOnly))

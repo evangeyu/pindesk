@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "core/shortcut_spec.h"
 
@@ -86,9 +86,9 @@ private slots:
 
     void hotkeyReportTellsWhatIsReallyRegistered()
     {
-        QCOMPARE(hotkeyReport({{QStringLiteral("截图"), QStringLiteral("Ctrl+1"), {}},
-                               {QStringLiteral("显隐"), QStringLiteral("Ctrl+2"), QStringLiteral("Ctrl+2 已被其他程序占用")}}),
-                 QStringLiteral("全局热键：截图 Ctrl+1；显隐 没有注册（Ctrl+2 已被其他程序占用）"));
+        QCOMPARE(hotkeyReport({{QStringLiteral("Capture"), QStringLiteral("Ctrl+1"), {}},
+                               {QStringLiteral("Toggle"), QStringLiteral("Ctrl+2"), QStringLiteral("Ctrl+2 is taken")}}),
+                 QStringLiteral("Global hotkeys: Capture Ctrl+1; Toggle not registered (Ctrl+2 is taken)"));
     }
 };
 

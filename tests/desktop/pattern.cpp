@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 // Test helper: covers every screen with a pattern whose colour says which screen and
 // which cell a pixel belongs to. Cells are 80 x 80 device pixels:

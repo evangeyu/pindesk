@@ -1,7 +1,8 @@
-// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-FileCopyrightText: 2026 EvangeYu
 // SPDX-License-Identifier: MIT
 #include "platform/linux/portal_bus.h"
 
+#include "core/i18n.h"
 #include "platform/platform.h"
 
 #include <QCoreApplication>
@@ -57,7 +58,7 @@ void sendRegistration(QDBusConnection connection)
     s.identity = Identity::Pending;
     s.detail.clear();
     if (!connection.isConnected()) {
-        settle(Identity::NoService, QStringLiteral("没有会话总线"));
+        settle(Identity::NoService, i18n("There is no session bus"));
         return;
     }
     QDBusMessage call = QDBusMessage::createMethodCall(service(), objectPath(), QStringLiteral("org.freedesktop.host.portal.Registry"),
@@ -188,7 +189,7 @@ Request::Request(QObject *context, Done done) : QObject(context), m_done(std::mo
             QDBusConnection(m_connection).asyncCall(QDBusMessage::createMethodCall(
                 service(), m_path, QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Close")));
         }
-        finish(false, 2, {}, QStringLiteral("等待桌面应答超时"));
+        finish(false, 2, {}, i18n("The desktop did not answer in time"));
     });
 }
 
@@ -198,7 +199,7 @@ Request *Request::send(const QDBusMessage &call, const QString &token, int timeo
     QDBusConnection connection = bus();
     request->m_connection = connection.name();
     if (!connection.isConnected()) {
-        QTimer::singleShot(0, request, [request] { request->finish(false, 2, {}, QStringLiteral("没有会话总线")); });
+        QTimer::singleShot(0, request, [request] { request->finish(false, 2, {}, i18n("There is no session bus")); });
         return request;
     }
     // Subscribe to the expected handle before calling, so the answer cannot be missed.
