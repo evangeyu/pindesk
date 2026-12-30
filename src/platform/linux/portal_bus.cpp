@@ -11,8 +11,10 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QFile>
+#include <QHash>
 #include <QPointer>
 #include <QRandomGenerator>
+#include <QSet>
 
 #include <utility>
 
@@ -28,10 +30,13 @@ struct Waiter {
 struct State {
     int generation = 0;
     bool open = false;
+    bool spoke = false;
     QString connectionName;
     Identity identity = Identity::Pending;
     QString detail;
     QList<Waiter> waiting;
+    QHash<QString, int> holds;
+    QSet<QString> retiring;
 };
 
 State &state()
@@ -112,18 +117,55 @@ QDBusConnection bus()
     State &s = state();
     if (!s.open) {
         s.open = true;
+        s.spoke = false;
         s.connectionName = QStringLiteral("pindesk-portal-%1").arg(++s.generation);
         sendRegistration(QDBusConnection::connectToBus(QDBusConnection::SessionBus, s.connectionName));
     }
     return QDBusConnection(s.connectionName);
 }
 
+static void retireCurrent()
+{
+    State &s = state();
+    if (!s.open)
+        return;
+    if (s.holds.value(s.connectionName) > 0)
+        s.retiring.insert(s.connectionName);
+    else
+        QDBusConnection::disconnectFromBus(s.connectionName);
+    s.open = false;
+    s.spoke = false;
+}
+
+void hold(const QString &connectionName)
+{
+    if (connectionName.isEmpty())
+        return;
+    State &s = state();
+    if (s.open && connectionName == s.connectionName)
+        s.spoke = true;
+    ++s.holds[connectionName];
+}
+
+void release(const QString &connectionName)
+{
+    if (connectionName.isEmpty())
+        return;
+    State &s = state();
+    auto it = s.holds.find(connectionName);
+    if (it == s.holds.end())
+        return;
+    if (--it.value() <= 0) {
+        s.holds.erase(it);
+        if (s.retiring.remove(connectionName))
+            QDBusConnection::disconnectFromBus(connectionName);
+    }
+}
+
 void reset()
 {
     State &s = state();
-    if (s.open)
-        QDBusConnection::disconnectFromBus(s.connectionName);
-    s.open = false;
+    retireCurrent();
     ++s.generation;  // answers for the old connection no longer count
     s.identity = Identity::Pending;
     s.detail.clear();
@@ -139,8 +181,8 @@ void reset()
 void registerAgain()
 {
     State &s = state();
-    if (!s.open) {
-        bus();
+    if (!s.open || s.spoke) {
+        reset();
         return;
     }
     ++s.generation;
@@ -193,6 +235,14 @@ Request::Request(QObject *context, Done done) : QObject(context), m_done(std::mo
     });
 }
 
+Request::~Request()
+{
+    if (m_held) {
+        m_held = false;
+        release(m_connection);
+    }
+}
+
 Request *Request::send(const QDBusMessage &call, const QString &token, int timeoutMs, QObject *context, Done done)
 {
     auto *request = new Request(context, std::move(done));
@@ -202,6 +252,8 @@ Request *Request::send(const QDBusMessage &call, const QString &token, int timeo
         QTimer::singleShot(0, request, [request] { request->finish(false, 2, {}, i18n("There is no session bus")); });
         return request;
     }
+    hold(request->m_connection);
+    request->m_held = true;
     // Subscribe to the expected handle before calling, so the answer cannot be missed.
     QString sender = connection.baseService();
     if (sender.startsWith(QLatin1Char(':')))
@@ -258,6 +310,10 @@ void Request::finish(bool delivered, uint response, const QVariantMap &results, 
     m_finished = true;
     m_timeout.stop();
     unsubscribe();
+    if (m_held) {
+        m_held = false;
+        release(m_connection);
+    }
     const Done done = std::move(m_done);
     deleteLater();
     if (done)

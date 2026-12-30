@@ -39,7 +39,7 @@ private:
     void request(bool interactive);
     void requestWithFocus();
     void closeFocusHelper();
-    void subscribe(const QString &path);
+    void subscribe(const QString &connectionName, const QString &path);
     void unsubscribe();
     void finish(CaptureResult result);
     void fail(const QString &error);
@@ -51,6 +51,7 @@ private:
     bool m_interactive = false;
     bool m_retriedFocused = false;
     bool m_removeFile = true;
+    QString m_connection;
     QString m_handlePath;
     qint64 m_startedMs = 0;
     QElapsedTimer m_attemptClock;

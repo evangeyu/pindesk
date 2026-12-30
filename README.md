@@ -317,9 +317,9 @@ pin windows.
   2560×1440@1.0 + 3840×2160@1.475, only a few captures were made by hand (on both screens, through KWin screen by screen) and
   `install` was run (the shortcuts are registered). Plugging monitors in and out and the start at login (which needs a real
   logout and login) have not been tried in a real session; the latter cannot be tested in the nested one either.
-- **GNOME**: the changes for permission, shortcuts and windows come from tests on the GNOME desktop of Ubuntu 26, with version 0.1
-  of the program. Since they were merged into 0.3.0 they have only been tested in the nested KWin with a stand-in that follows
-  GNOME's rules, not on a real GNOME again.
+- **GNOME**: version 0.3.0 (`install`, global shortcuts, the permission prompt and dual-screen portal capture, the management
+  window, tray and session restore) was tested on the GNOME 50 desktop of Ubuntu 26 with two 1.0-scale monitors. Mixed or
+  fractional scaling, plugging monitors in and out, and starting at login across a real logout and login have not been tried there.
 - **Other Wayland desktops** (Sway, Hyprland and so on): never run.
 - **The deb package**: it can be made, and its content and dependencies were checked, but it has not been installed.
 

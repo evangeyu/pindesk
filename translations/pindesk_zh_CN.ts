@@ -909,6 +909,10 @@ The desktop can now recognise this program by the entry and register its global 
         <translation>桌面未授权直接取图，改用系统自带的截图窗口</translation>
     </message>
     <message>
+        <source>The desktop is still indexing the new launcher entry; its own screenshot window is used this time</source>
+        <translation>桌面还在读取刚安装的启动器条目，这次先用系统自带的截图窗口</translation>
+    </message>
+    <message>
         <source>Captures were not allowed in the system's window (this can be changed in Settings → Apps → PinDesk)</source>
         <translation>没有在系统授权窗口里允许截图（以后可在系统设置 → 应用 → PinDesk 里开启）</translation>
     </message>

@@ -226,7 +226,8 @@ QRect ManagePanel::placeInScreen() const
 {
     if (m_ownFrame)
         return QRect(m_pos, size());
-    return frameGeometry().translated(-screen()->geometry().topLeft());
+    const QScreen *on = screen();
+    return on ? frameGeometry().translated(-on->geometry().topLeft()) : frameGeometry();
 }
 
 void ManagePanel::moveInScreen(const QPoint &topLeft)

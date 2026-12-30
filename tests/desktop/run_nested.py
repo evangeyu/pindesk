@@ -2001,6 +2001,14 @@ def scenario_entry_noticed_late(t):
     t.equal((len(t.mock_state()["refused"]), len(t.mock_state()["binds"])), (3, 1), "asked again, bound once")
 
     t.stop_app()
+    t.mock().Blind(3)
+    t.start_app(PORTAL)
+    t.begin_capture()
+    t.check(True, "a capture gets its picture while the registration is still being tried")
+    t.cli("cancel")
+    t.equal(t.shortcuts_settled()["shortcutState"], "active", "and the shortcuts still register on a fresh connection")
+
+    t.stop_app()
     t.mock().Blind(100)
     t.start_app(PORTAL)
     t.begin_capture()

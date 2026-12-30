@@ -137,8 +137,9 @@ void PortalShortcuts::begin()
             break;
         case portal::Identity::Refused:
             // Right after `install` wrote the launcher entry, xdg-desktop-portal's directory
-            // monitor may not have noticed the new file yet. Asking again on the same connection
-            // is enough, and a capture that is waiting for its answer there keeps it.
+            // monitor may not have noticed the new file yet. registerAgain() reuses the connection
+            // unless another call has already used it, in which case it switches to a fresh one
+            // while keeping the old one open for any waiting capture.
             if (!platform::installedDesktopEntry().isEmpty() && m_attempt < kStartAttempts) {
                 ++m_attempt;
                 QTimer::singleShot(kIdentityRetryMs, this, [this, generation] {
@@ -163,7 +164,8 @@ void PortalShortcuts::watchService()
     const QDBusConnection connection = portal::bus();
     if (m_watcher && m_connection == connection.name())
         return;
-    delete m_watcher;
+    if (m_watcher)
+        m_watcher->deleteLater();
     m_connection = connection.name();
     m_watcher = new QDBusServiceWatcher(portal::service(), connection, QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,

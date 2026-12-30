@@ -26,8 +26,13 @@ QDBusConnection bus();
 
 // Starts over with a fresh connection, e.g. after the launcher entry was installed.
 void reset();
-// Says who we are again on the same connection, after the portal service restarted.
+// Says who we are again on the same connection unless another portal call has already used it;
+// in that case it switches to a fresh connection while keeping the old one open for waiters.
 void registerAgain();
+// Marks the connection as having made a portal call beyond Registry.Register, and keeps it open
+// until release() even if reset() or registerAgain() switches to a fresh connection meanwhile.
+void hold(const QString &connectionName);
+void release(const QString &connectionName);
 
 enum class Identity {
     Pending,
@@ -57,6 +62,7 @@ public:
 
     // The options map inside `call` must carry handle_token = token.
     static Request *send(const QDBusMessage &call, const QString &token, int timeoutMs, QObject *context, Done done);
+    ~Request() override;
 
 private slots:
     void onResponse(uint response, const QVariantMap &results);
@@ -72,6 +78,7 @@ private:
     QString m_connection;
     QTimer m_timeout;
     bool m_finished = false;
+    bool m_held = false;
 };
 
 }  // namespace pd::portal

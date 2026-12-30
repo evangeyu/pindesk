@@ -75,6 +75,17 @@ bool permissionNeedsFocus()
     return info.wayland && info.desktop.contains(QLatin1String("GNOME"), Qt::CaseInsensitive);
 }
 
+// GNOME Shell debounces changes to applications/ for 5 seconds before its window tracker can
+// match a focused window to a newly installed launcher entry.
+bool launcherEntryIsFresh()
+{
+    const QString entry = platform::installedDesktopEntry();
+    if (entry.isEmpty())
+        return false;
+    const QDateTime stamp = QFileInfo(entry).lastModified();
+    return stamp.isValid() && qAbs(stamp.msecsTo(QDateTime::currentDateTime())) < 6000;
+}
+
 // Takes the focus briefly for that one-time prompt.
 class FocusHelper : public QWidget
 {
@@ -221,8 +232,8 @@ PortalScreenCapture::PortalScreenCapture(QObject *parent) : CaptureBackend(paren
         if (!m_active)
             return;
         // Tell the portal we are no longer waiting, then give up locally.
-        if (!m_handlePath.isEmpty()) {
-            portal::bus().asyncCall(
+        if (!m_handlePath.isEmpty() && !m_connection.isEmpty()) {
+            QDBusConnection(m_connection).asyncCall(
                 QDBusMessage::createMethodCall(kService, m_handlePath, kRequest, QStringLiteral("Close")));
         }
         fail(i18n("The system's screenshot did not arrive in time"));
@@ -231,13 +242,16 @@ PortalScreenCapture::PortalScreenCapture(QObject *parent) : CaptureBackend(paren
 
 PortalScreenCapture::~PortalScreenCapture()
 {
+    unsubscribe();
     delete m_focusHelper.data();
 }
 
-void PortalScreenCapture::subscribe(const QString &path)
+void PortalScreenCapture::subscribe(const QString &connectionName, const QString &path)
 {
+    m_connection = connectionName;
     m_handlePath = path;
-    portal::bus().connect(kService, path, kRequest, QStringLiteral("Response"), this,
+    portal::hold(m_connection);
+    QDBusConnection(m_connection).connect(kService, path, kRequest, QStringLiteral("Response"), this,
                                           SLOT(onResponse(uint, QVariantMap)));
 }
 
@@ -245,9 +259,11 @@ void PortalScreenCapture::unsubscribe()
 {
     if (m_handlePath.isEmpty())
         return;
-    portal::bus().disconnect(kService, m_handlePath, kRequest, QStringLiteral("Response"), this,
-                                             SLOT(onResponse(uint, QVariantMap)));
-    m_handlePath.clear();
+    const QString connectionName = std::exchange(m_connection, {});
+    const QString path = std::exchange(m_handlePath, {});
+    QDBusConnection(connectionName).disconnect(kService, path, kRequest, QStringLiteral("Response"), this,
+                                               SLOT(onResponse(uint, QVariantMap)));
+    portal::release(connectionName);
 }
 
 void PortalScreenCapture::begin(quint64 requestId)
@@ -262,6 +278,7 @@ void PortalScreenCapture::begin(quint64 requestId)
 
 void PortalScreenCapture::request(bool interactive)
 {
+    unsubscribe();
     QDBusConnection bus = portal::bus();
     if (!bus.isConnected()) {
         m_active = true;
@@ -282,7 +299,7 @@ void PortalScreenCapture::request(bool interactive)
     if (sender.startsWith(QLatin1Char(':')))
         sender.remove(0, 1);
     sender.replace(QLatin1Char('.'), QLatin1Char('_'));
-    subscribe(QStringLiteral("/org/freedesktop/portal/desktop/request/%1/%2").arg(sender, token));
+    subscribe(bus.name(), QStringLiteral("/org/freedesktop/portal/desktop/request/%1/%2").arg(sender, token));
 
     QVariantMap options;
     options.insert(QStringLiteral("handle_token"), token);
@@ -303,9 +320,12 @@ void PortalScreenCapture::request(bool interactive)
         }
         const QString actual = reply.value().path();
         if (actual != m_handlePath) {
-            // Old portals choose their own path; listen there instead.
+            // Old portals choose their own path; listen there instead while keeping the connection held.
+            const QString connectionName = m_connection;
+            portal::hold(connectionName);
             unsubscribe();
-            subscribe(actual);
+            subscribe(connectionName, actual);
+            portal::release(connectionName);
         }
     });
     // An authorisation dialog may be showing; the interactive mode waits for the user anyway.
@@ -353,8 +373,8 @@ void PortalScreenCapture::cancel()
 {
     ++m_generation;
     m_timeout.stop();
-    if (m_active && !m_handlePath.isEmpty()) {
-        portal::bus().asyncCall(
+    if (m_active && !m_handlePath.isEmpty() && !m_connection.isEmpty()) {
+        QDBusConnection(m_connection).asyncCall(
             QDBusMessage::createMethodCall(kService, m_handlePath, kRequest, QStringLiteral("Close")));
     }
     unsubscribe();
@@ -403,9 +423,12 @@ void PortalScreenCapture::onResponse(uint response, const QVariantMap &results)
                 requestWithFocus();
                 return;
             }
-            // Nobody answers a dialog this fast: the desktop remembers an earlier "no".
+            // Nobody answers a dialog this fast: either the desktop is still indexing a fresh
+            // launcher entry, or it remembers an earlier "no".
             if (m_attemptClock.elapsed() < 300) {
-                m_notes.append(i18n("The desktop has not allowed direct captures; its own screenshot window is used instead"));
+                m_notes.append(launcherEntryIsFresh()
+                                   ? i18n("The desktop is still indexing the new launcher entry; its own screenshot window is used this time")
+                                   : i18n("The desktop has not allowed direct captures; its own screenshot window is used instead"));
                 unsubscribe();
                 request(true);
                 return;
