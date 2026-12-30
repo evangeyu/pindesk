@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 喻斌强
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.22)
-project(PinDesk VERSION 0.1.0 LANGUAGES CXX)
+project(PinDesk VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -185,5 +185,9 @@ if(BUILD_TESTING)
     # Helper for tests/desktop/run_nested.py: paints a known pattern on every screen.
     add_executable(pindesk_test_pattern tests/desktop/pattern.cpp)
     target_link_libraries(pindesk_test_pattern PRIVATE Qt6::Widgets LayerShellQt::Interface)
+    # A stand-in for the module above that refuses to make layer surfaces.
+    add_library(pindesk_test_refusing MODULE tests/desktop/refusing_module.cpp)
+    target_include_directories(pindesk_test_refusing PRIVATE src)
+    target_link_libraries(pindesk_test_refusing PRIVATE Qt6::Core)
   endif()
 endif()

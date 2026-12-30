@@ -43,6 +43,9 @@ public:
 
     // Returns once the window system has processed everything sent so far (best effort).
     virtual void sync() = 0;
+
+    // What did not work as promised above; empty when all is well.
+    virtual QString problem() const { return {}; }
 };
 
 // Ordinary top-level windows: Windows, X11, and Wayland without layer-shell.

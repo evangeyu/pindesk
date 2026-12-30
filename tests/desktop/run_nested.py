@@ -327,7 +327,7 @@ for (const w of workspace.windowList()) {
     const g = w.frameGeometry, c = w.clientGeometry, o = w.output.geometry;
     const full = g.width >= o.width - 2 && g.height >= o.height - 2;
     found.push({x: g.x, y: g.y, width: g.width, height: g.height, screen: w.output.name, full: full,
-                popup: w.popupWindow, caption: String(w.caption), clientX: c.x, clientY: c.y});
+                popup: w.popupWindow, active: w.active, caption: String(w.caption), clientX: c.x, clientY: c.y});
     %s
 }
 console.warn("%s " + JSON.stringify(found));
@@ -908,6 +908,200 @@ def scenario_manage_window(t):
     t.cli("cancel")
 
 
+def scenario_manage_window_front(t):
+    """While the manage window is used, the pins on its screen do not cover it."""
+    import fakeinput
+    photo = os.path.join(t.home, "large.ppm")
+    with open(photo, "wb") as f:
+        f.write(b"P6\n1280 800\n255\n" + bytes((25, 177, 71)) * (1280 * 800))
+    t.input.move(550, 300)
+    t.cli("pin", photo)
+    t.wait_pins(1)
+    t.begin_capture()
+    t.input.drag(S1_X + 100, 100, S1_X + 400, 300)
+    t.wait_pins(2)
+    large, other = [p["id"] for p in sorted(t.pins(), key=lambda p: p["screen"])]
+    shown = lambda: {p["id"] for p in t.pins() if p["shown"]}  # noqa: E731
+    both = {large, other}
+    t.equal(sorted(p["screen"] for p in t.pins()), [S0, S1], "a large pin on the first screen, another one on the second")
+    t.check(shown() == both, "both are shown")
+    panels = lambda: [w for w in t.windows() if "贴图管理" in w["caption"]]  # noqa: E731
+
+    t.input.move(300, 700)
+    t.cli("manage")
+    t.wait(lambda: shown() == {other}, "the pin on the screen of the manage window to step aside", 4)
+    panel = panels()[0]
+    t.equal(panel["screen"], S0, "only the pin on the screen of the manage window steps aside")
+    t.check(not any(p["hidden"] for p in t.pins()), "it is not marked as hidden by the user")
+    capture = (panel["clientX"] + 48, panel["clientY"] + 24)
+    item = (panel["clientX"] + 85, panel["clientY"] + 105)
+    t.check(kwinshot_rgb(S0, *capture) != (25, 177, 71), "the manage window is what one sees there")
+
+    # A double click shows the one that was asked for; working on in the window puts it aside again.
+    t.input.click(*item, count=2)
+    t.wait(lambda: shown() == both, "the pin asked for by a double click", 3)
+    t.equal(kwinshot_rgb(S0, *capture), (25, 177, 71), "a double click in the list shows the pin")
+    t.cli("manage")
+    t.wait(lambda: shown() == {other}, "the pin to step aside again", 3)
+
+    # Its buttons work, and after the capture everything is as before.
+    t.input.click(*capture)
+    t.wait_stage("selecting", 5)
+    t.check(True, "the capture button can be clicked")
+    t.cli("cancel")
+    t.wait_stage("idle")
+    time.sleep(1.2)
+    t.check(shown() == both, "after a capture all pins are back, although the manage window is open again")
+    # KWin chooses the screen of a window that appears anew. Put it back to where it was.
+    move = lambda x, y: t.windows('if (String(w.caption).includes("贴图管理")) w.frameGeometry = '  # noqa: E731
+                                  '{x: %d, y: %d, width: w.frameGeometry.width, height: w.frameGeometry.height};' % (x, y))
+    move(panel["x"], panel["y"])
+    time.sleep(0.5)
+    t.cli("manage")
+    t.wait(lambda: shown() == {other}, "stepping aside once more", 3)
+
+    # A pin on the other screen is closed: the desktop may hand the focus to the manage window.
+    # The user has not turned to it, so nothing else moves.
+    t.input.click(S1_X + 250, 200)
+    t.wait(lambda: shown() == both, "all pins, the manage window was left", 3)
+    t.input.tap(fakeinput.KEY_ESC)
+    t.wait(lambda: len(t.pins()) == 1, "the pin to be closed", 3)
+    time.sleep(0.8)
+    t.check(shown() == {large}, "closing a pin does not take the others away")
+    t.cli("undo-close")
+    t.wait_pins(2)
+    t.check(shown() == both, "and it can be brought back")
+    t.cli("manage")
+    if not [w for w in panels() if w["active"]]:
+        t.input.click(S1_X + 700, 500)
+        t.cli("manage")
+    t.wait(lambda: shown() == {other}, "stepping aside again", 3)
+
+    # Its own dialogs: everything steps aside, and afterwards only the pins it would cover.
+    before = len(t.windows())
+    t.input.click(*item)
+    t.input.click(panel["clientX"] + 141, panel["y"] + panel["height"] - 119)
+    t.wait(lambda: len(t.windows()) > before, "the save dialog", 6)
+    t.wait(lambda: shown() == set(), "all pins to step aside", 3)
+    t.check(True, "no pin is above the dialog")
+    t.input.tap(fakeinput.KEY_ESC)
+    t.wait(lambda: len(t.windows()) == before, "the dialog to close", 5)
+    time.sleep(0.8)
+    t.check(shown() == {other}, "after it the manage window is still free")
+
+    # On the other screen it frees the other screen.
+    move(S1_X + 20, 60)
+    t.wait(lambda: shown() == {large}, "the pins to change over with the window", 4)
+    t.check(True, "moved to the other screen it frees that one instead")
+
+    # A pin carried onto its screen stays visible.
+    pin = [p for p in t.pins() if p["id"] == large][0]
+    t.input.carry(900, 600, S1_X + 500, 300, steps=20, pause=0.01)
+    t.input.button(fakeinput.BTN_LEFT, False)
+    t.wait(lambda: all(p["screen"] == S1 for p in t.pins()), "the pin to arrive on the other screen", 4)
+    time.sleep(0.6)
+    t.check(large in shown(), "a pin that was just carried there is not taken away")
+
+    # Leaving the window, whichever way, brings everything back.
+    t.cli("manage")
+    t.wait(lambda: shown() == set(), "both pins to step aside, they are on one screen now", 4)
+    t.input.tap(fakeinput.KEY_ESC)
+    t.wait(lambda: shown() == both, "all pins to come back", 3)
+    t.check(not panels(), "Esc closes the window and all pins are back")
+    t.check(not any(p["hidden"] for p in t.pins()), "still none is marked as hidden")
+
+
+def kwinshot_rgb(screen, x, y):
+    import kwinshot
+    return kwinshot.screen(screen).rgb(int(x), int(y))
+
+
+def scenario_manage_window_front_plain(t):
+    """The same with ordinary windows, which the desktop puts where it likes."""
+    import fakeinput
+    t.begin_capture()
+    t.input.drag(100, 100, 400, 300)
+    t.wait_pins(1)
+    place = [(w["x"], w["y"]) for w in t.windows()]
+    t.cli("manage")
+    t.wait(lambda: not t.pins()[0]["shown"], "the pin to step aside", 4)
+    t.input.tap(fakeinput.KEY_ESC)
+    t.wait(lambda: t.pins()[0]["shown"], "the pin to come back", 4)
+    t.equal([(w["x"], w["y"]) for w in t.windows()], place, "the pin steps aside and comes back without moving")
+
+
+def scenario_translucent_drop(t):
+    """Dropped on another screen, a half transparent pin never looks darker than it is, nor vanishes."""
+    import fakeinput
+    import kwinshot
+    photo = os.path.join(t.home, "solid.ppm")
+    with open(photo, "wb") as f:
+        f.write(b"P6\n300 200\n255\n" + bytes((200, 200, 200)) * (300 * 200))
+    t.input.move(550, 300)
+    t.cli("pin", photo)
+    pin = t.wait_pins(1)[0]
+    t.input.move(pin["x"] + 150, pin["y"] + 100)
+    time.sleep(0.2)
+    t.input.key(fakeinput.KEY_LEFTSHIFT, True)
+    for _ in range(10):
+        t.input.scroll(1)
+        time.sleep(0.03)
+    t.input.key(fakeinput.KEY_LEFTSHIFT, False)
+    time.sleep(0.4)
+    t.check(abs(t.pins()[0]["opacity"] - 0.5) < 1e-6, "the pin is half transparent")
+    for target, start, end in ((S1, (pin["x"] + 150, pin["y"] + 100), (400, 260)), (S0, (400, 260), (500, 260))):
+        from_x, to_x = (0, S1_X) if target == S1 else (S1_X, 0)
+        t.input.carry(from_x + start[0], start[1], to_x + end[0], end[1], steps=15, pause=0.01)
+        time.sleep(0.5)
+        held = kwinshot.screen(target).rgb(*end)
+        t.input.button(fakeinput.BTN_LEFT, False)
+        seen = set()
+        until = time.time() + 0.6
+        while time.time() < until:
+            seen.add(kwinshot.screen(target).rgb(*end))
+        t.check(all(abs(a - b) <= 2 for colour in seen for a, b in zip(colour, held)),
+                "dropped on %s it looks the same all the time: %s, held %s" % (target, sorted(seen), held))
+        t.equal(t.pins()[0]["screen"], target, "it is there")
+
+    # The wheel right after a drop works on the new view at once.
+    t.input.carry(500, 260, S1_X + 400, 260, steps=15, pause=0.01)
+    time.sleep(0.3)
+    t.input.button(fakeinput.BTN_LEFT, False)
+    t.wait(lambda: t.pins()[0]["screen"] == S1, "the pin on the other screen", 3)
+    t.input.scroll(-1)
+    t.wait(lambda: abs(t.pins()[0]["zoom"] - 1.1) < 1e-6, "the wheel to zoom", 3)
+    time.sleep(0.4)
+    after = kwinshot.screen(S1).rgb(400, 260)
+    t.check(abs(after[0] - 141) <= 4, "and it is drawn, once: %s" % (after,))
+
+
+def scenario_layer_refused(t):
+    """The trial at the start succeeds, but no window becomes a layer surface after that."""
+    folder = os.path.join(t.home, "refused")
+    os.makedirs(folder)
+    shutil.copy2(t.app_path, os.path.join(folder, "pindesk"))
+    shutil.copy2(os.path.join(t.build, "libpindesk_test_refusing.so"), os.path.join(folder, "libpindesk_layershell.so"))
+    t.stop_app()
+    usual, t.app_path = t.app_path, os.path.join(folder, "pindesk")
+    try:
+        t.start_app()
+        d = t.doctor()
+        t.check(d["pinWindows"]["layerShell"] and not d["notes"], "it starts as usual")
+        state = t.begin_capture()
+        t.equal(sorted(o["screen"] for o in state["overlays"]), [S0, S1], "one selection window per screen")
+        t.check(sum(w["full"] for w in t.windows()) == 2, "each covers its screen")
+        t.input.drag(100, 100, 400, 300)
+        pin = t.wait_pins(1)[0]
+        t.equal((pin["imageWidth"], pin["imageHeight"]), (300, 200), "the selection works")
+        t.check(pin["shown"], "the pin is on the screen")
+        d = t.doctor()
+        t.check(any("层窗口" in note for note in d["notes"]), "the report says what did not work: %s" % d["notes"])
+        t.check(not d["pinWindows"]["keepsAbove"], "and no longer promises that pins stay on top")
+    finally:
+        t.stop_app()
+        t.app_path = usual
+
+
 def scenario_plain_windows(t):
     d = t.doctor()
     t.check(not d["pinWindows"]["layerShell"], "ordinary windows in use")
@@ -1383,6 +1577,10 @@ NORMAL_SET = [
     ("closed-by-desktop-plain", scenario_closed_by_desktop, {"PINDESK_LAYER_SHELL": "0"}, None, "[session]\nrestore=true\n"),
     ("screens-change", scenario_screens_change, None, None, "[session]\nrestore=true\n"),
     ("manage-window", scenario_manage_window, None, None, None),
+    ("manage-window-front", scenario_manage_window_front, None, None, None),
+    ("manage-window-front-plain", scenario_manage_window_front_plain, {"PINDESK_LAYER_SHELL": "0"}, None, None),
+    ("translucent-drop", scenario_translucent_drop, None, None, None),
+    ("layer-refused", scenario_layer_refused, None, None, None),
     ("plain-windows", scenario_plain_windows, {"PINDESK_LAYER_SHELL": "0"}, None, None),
     ("portal-split", scenario_portal_split, PORTAL, "workspace", None),
     ("portal-ambiguous", scenario_portal_ambiguous, PORTAL, "single", None),

@@ -18,6 +18,10 @@
 
 namespace pd {
 
+namespace {
+constexpr char kPlainOverlay[] = "pindeskPlainOverlay";
+}  // namespace
+
 std::unique_ptr<LayerShellWindowBackend> LayerShellWindowBackend::tryCreate(QString *whyNot)
 {
     const QString appDir = QCoreApplication::applicationDirPath();
@@ -86,7 +90,9 @@ void LayerShellWindowBackend::attach(QWidget *pin, QScreen *screen, const QPoint
     QWindow *window = pin->windowHandle();
     if (screen && window->screen() != screen)
         window->setScreen(screen);
-    m_api->attachPin(window, posInScreen.x(), posInScreen.y(), passive);
+    // Refused, it is an ordinary window: usable, but the desktop decides where it goes.
+    if (!m_api->attachPin(window, posInScreen.x(), posInScreen.y(), passive) && !passive)
+        m_problem = QStringLiteral("有贴图没能成为层窗口：它的位置由桌面安排，也可能被别的窗口盖住");
     if (screen)
         pin->move(screen->geometry().topLeft() + posInScreen);
 }
@@ -115,12 +121,18 @@ void LayerShellWindowBackend::prepareOverlay(QWidget *overlay, QScreen *screen)
     QWindow *window = overlay->windowHandle();
     if (screen && window->screen() != screen)
         window->setScreen(screen);
-    m_api->attachOverlay(window);
+    if (!m_api->attachOverlay(window)) {
+        m_problem = QStringLiteral("选区窗口没能成为层窗口，这次改用普通的全屏窗口");
+        overlay->setProperty(kPlainOverlay, true);
+    }
 }
 
-void LayerShellWindowBackend::showOverlay(QWidget *overlay, QScreen *)
+void LayerShellWindowBackend::showOverlay(QWidget *overlay, QScreen *screen)
 {
-    overlay->show();
+    if (overlay->property(kPlainOverlay).toBool())
+        m_plain.showOverlay(overlay, screen);
+    else
+        overlay->show();
 }
 
 void LayerShellWindowBackend::sync()

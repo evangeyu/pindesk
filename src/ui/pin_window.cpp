@@ -27,9 +27,6 @@ namespace pd {
 
 namespace {
 constexpr double kDragThreshold = 4.0;
-constexpr double kMinZoom = 0.1;
-constexpr double kMaxZoom = 8.0;
-constexpr double kMinOpacity = 0.2;
 const QColor kAccent(0x39, 0x83, 0xff);
 
 // Everything needed to draw a pin, detached from the window that shows it.
@@ -136,7 +133,7 @@ PinWindow::PinWindow(PinManager *pins, const QUuid &id, WindowBackend *backend, 
 PinWindow::~PinWindow()
 {
     delete m_ghost;
-    for (const QPointer<QWidget> &ghost : std::as_const(m_oldGhosts))
+    for (const QPointer<QWidget> &ghost : m_oldGhosts + m_handover)
         delete ghost;
 }
 
@@ -179,6 +176,7 @@ void PinWindow::setWanted(bool visible)
 {
     if (!visible) {
         finishDrag(true);
+        endHandover();
         closeMenu();
     }
     m_wanted = visible;
@@ -193,6 +191,7 @@ void PinWindow::setConcealed(bool on)
         return;
     if (on) {
         finishDrag(true);  // a pin in the hand is put down first, so that nothing of it is captured
+        endHandover();
         closeMenu();
     }
     m_concealed = on;
@@ -212,6 +211,7 @@ void PinWindow::closeEvent(QCloseEvent *event)
 {
     event->accept();  // refusing would also keep the whole program from ending
     finishDrag(true);
+    endHandover();
     closeMenu();
     emit closedByDesktop(m_id);
 }
@@ -267,6 +267,8 @@ void PinWindow::paintEvent(QPaintEvent *)
     const PinState *s = state();
     if (m_concealed || m_ghostPainted || !s || s->image.isNull())
         return;
+    if (!m_handover.isEmpty() && s->opacity < 1.0)
+        return;  // two translucent copies on top of each other would look darker
     drawPicture(p, reduced(pictureOf(*s, m_layout, m_viewSize, m_backend->concealByTransparency()), devicePixelRatioF(), &m_reduced),
                 devicePixelRatioF());
 
@@ -319,6 +321,7 @@ void PinWindow::leaveEvent(QEvent *)
 
 void PinWindow::mousePressEvent(QMouseEvent *event)
 {
+    endHandover();
     if (event->button() != Qt::LeftButton)
         return;
     m_pressed = true;
@@ -459,10 +462,10 @@ void PinWindow::finishDrag(bool atOnce)
 
     const PinState *s = state();
     QScreen *screen = pinScreen();
-    int linger = 0;
     if (s && screen && m_dropScreen && m_dropScreen != screen) {
-        // This view cannot change screens; a new one is made there. The ghost covers the gap.
-        linger = 200;
+        // This view cannot change screens; a new one is made there and takes the ghost over.
+        if (!atOnce)
+            m_oldGhosts = std::exchange(ghosts, {});
         emit moveToScreenRequested(m_id, m_dropScreen->name(), m_dropPos, true);
     } else if (s && screen && m_dropScreen) {
         const QPoint before = s->pos;
@@ -477,14 +480,35 @@ void PinWindow::finishDrag(bool atOnce)
         repaint();
         m_backend->sync();  // the pin is in place before its ghost goes
     }
-    for (const QPointer<QWidget> &ghost : std::as_const(ghosts)) {
-        if (!ghost)
-            continue;
-        if (atOnce || linger == 0)
-            delete ghost;
-        else
-            QTimer::singleShot(linger, ghost, &QObject::deleteLater);
-    }
+    for (const QPointer<QWidget> &ghost : std::as_const(ghosts))
+        delete ghost;
+}
+
+QList<QPointer<QWidget>> PinWindow::takeGhosts()
+{
+    return std::exchange(m_oldGhosts, {});
+}
+
+void PinWindow::takeOverFrom(const QList<QPointer<QWidget>> &ghosts)
+{
+    if (ghosts.isEmpty())
+        return;
+    m_handover = ghosts;
+    update();
+    // KWin fades new windows in for 200 ms. Until that is over the ghost is what the user sees.
+    QTimer::singleShot(200, this, &PinWindow::endHandover);
+}
+
+void PinWindow::endHandover()
+{
+    const QList<QPointer<QWidget>> ghosts = std::exchange(m_handover, {});
+    if (ghosts.isEmpty())
+        return;
+    if (isVisible())
+        repaint();
+    m_backend->sync();  // the pin is painted before its ghost goes
+    for (const QPointer<QWidget> &ghost : ghosts)
+        delete ghost;
 }
 
 void PinWindow::mouseReleaseEvent(QMouseEvent *event)
@@ -590,7 +614,7 @@ void PinWindow::setZoom(double zoom, const QPointF &anchorLocal)
     const PinState *s = state();
     if (!s || s->compact)
         return;
-    zoom = std::clamp(zoom, kMinZoom, kMaxZoom);
+    zoom = std::clamp(zoom, PinState::kMinZoom, PinState::kMaxZoom);
     if (std::abs(zoom - s->zoom) < 1e-9)
         return;
     const QPoint before = s->pos;
@@ -608,7 +632,7 @@ void PinWindow::setZoom(double zoom, const QPointF &anchorLocal)
 
 void PinWindow::setOpacityValue(double opacity)
 {
-    opacity = std::clamp(opacity, kMinOpacity, 1.0);
+    opacity = std::clamp(opacity, PinState::kMinOpacity, 1.0);
     m_pins->modify(m_id, [&](PinState &st) { st.opacity = opacity; });
     applyOpacity();
 }
@@ -618,6 +642,7 @@ void PinWindow::wheelEvent(QWheelEvent *event)
     const PinState *s = state();
     if (!s || m_ghostDrag)
         return;
+    endHandover();
     // Some platforms turn Shift+wheel into a horizontal wheel.
     const QPoint delta = event->angleDelta();
     const int amount = delta.y() != 0 ? delta.y() : delta.x();

@@ -20,6 +20,10 @@
 namespace pd {
 
 struct PinState {
+    static constexpr double kMinZoom = 0.1;
+    static constexpr double kMaxZoom = 8.0;
+    static constexpr double kMinOpacity = 0.2;
+
     QUuid id;
     QImage image;             // original pixels; never scaled or dimmed
     QSizeF baseSize;          // logical size at zoom 1

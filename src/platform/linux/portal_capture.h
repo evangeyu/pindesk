@@ -43,7 +43,7 @@ private:
     bool m_interactive = false;
     bool m_removeFile = true;
     QString m_handlePath;
-    QDateTime m_started;
+    qint64 m_startedMs = 0;
     QTimer m_timeout;
     QStringList m_notes;
 };

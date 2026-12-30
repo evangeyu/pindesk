@@ -36,9 +36,14 @@ public:
     void setWanted(bool visible);    // user-level show / hide
     void setConcealed(bool on);      // temporary, while a capture reads the screen
     bool isConcealed() const { return m_concealed; }
+    bool isWanted() const { return m_wanted; }
     bool isShownToUser() const { return m_wanted && !m_concealed && isVisible(); }
     void flash();
     void closeMenu();
+    // A pin dropped on another screen gets a new view there. The ghosts of the drag pass from
+    // the old view to the new one, which removes them when it is on screen itself.
+    QList<QPointer<QWidget>> takeGhosts();
+    void takeOverFrom(const QList<QPointer<QWidget>> &ghosts);
 
 signals:
     void closeRequested(const QUuid &id);
@@ -70,6 +75,7 @@ private:
     void updateDropPlace();          // m_dropScreen / m_dropPos from the latest pointer position
     void updateGhost();
     void finishDrag(bool atOnce);
+    void endHandover();
     void toggleCompact(const QPointF &local);
     void setZoom(double zoom, const QPointF &anchorLocal);
     QPointF pointerPos(const QPointF &reported) const;
@@ -117,6 +123,7 @@ private:
     QPointer<QScreen> m_ghostScreen;
     QPoint m_ghostPos;
     QList<QPointer<QWidget>> m_oldGhosts;  // on screens the pointer has left; go once the new one shows
+    QList<QPointer<QWidget>> m_handover;   // of the view this one replaces
 
     bool m_posCorrection = false;
     QPointF m_lastReported;          // pointer position of the latest pointer event, as Qt gave it

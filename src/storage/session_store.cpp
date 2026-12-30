@@ -12,6 +12,10 @@
 #include <QMutexLocker>
 #include <QSaveFile>
 
+#include <cmath>
+#include <filesystem>
+#include <system_error>
+
 namespace pd {
 
 namespace {
@@ -33,17 +37,73 @@ bool ensurePrivateDir(const QString &path)
     return true;
 }
 
-// The files in the image folder that carry one of our names.
-QStringList sessionImages(const QString &folder)
+// Qt answers "does not exist" also for what it is not allowed to look at, and lists a folder it
+// cannot read as an empty one. These two tell the difference.
+bool certainlyMissing(const QString &path)
 {
-    QStringList out;
-    const QFileInfoList files = QDir(folder).entryInfoList({QStringLiteral("*.png")}, QDir::Files);
-    for (const QFileInfo &file : files) {
-        if (!QUuid::fromString(file.completeBaseName()).isNull())
-            out.append(file.absoluteFilePath());
+    std::error_code error;
+    return std::filesystem::symlink_status(QFileInfo(path).filesystemFilePath(), error).type() == std::filesystem::file_type::not_found;
+}
+
+struct ImageList {
+    QStringList files;  // the files in the image folder that carry one of our names
+    QString problem;    // why the list may be incomplete
+};
+ImageList sessionImages(const QString &folder)
+{
+    ImageList out;
+    if (certainlyMissing(folder))
+        return out;
+    std::error_code error;
+    std::filesystem::directory_iterator entry(QFileInfo(folder).filesystemFilePath(), error);
+    for (; !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
+        const QFileInfo file(entry->path());
+        if (file.suffix() == QLatin1String("png") && !QUuid::fromString(file.completeBaseName()).isNull())
+            out.files.append(file.absoluteFilePath());
     }
+    if (error)
+        out.problem = QString::fromLocal8Bit(error.message().c_str());
     return out;
 }
+
+// Reads the fields of one pin. A value that is missing gets its default; one that makes no
+// sense gets it too, and is remembered so that the user hears of it.
+class Fields
+{
+public:
+    explicit Fields(const QJsonObject &object) : m_object(object) {}
+
+    double number(const char *name, double fallback, double min, double max)
+    {
+        const QJsonValue value = m_object.value(QLatin1String(name));
+        if (value.isUndefined())
+            return fallback;
+        if (!value.isDouble() || !(value.toDouble() >= min) || !(value.toDouble() <= max)) {
+            m_bad.append(QLatin1String(name));
+            return fallback;
+        }
+        return value.toDouble();
+    }
+    bool flag(const char *name)
+    {
+        const QJsonValue value = m_object.value(QLatin1String(name));
+        if (!value.isUndefined() && !value.isBool())
+            m_bad.append(QLatin1String(name));
+        return value.toBool();
+    }
+    QString text(const char *name)
+    {
+        const QJsonValue value = m_object.value(QLatin1String(name));
+        if (!value.isUndefined() && !value.isString())
+            m_bad.append(QLatin1String(name));
+        return value.toString();
+    }
+    const QStringList &bad() const { return m_bad; }
+
+private:
+    QJsonObject m_object;
+    QStringList m_bad;
+};
 
 }  // namespace
 
@@ -135,9 +195,9 @@ void SessionStore::unlock()
 SessionStore::Index SessionStore::readIndex() const
 {
     Index out;
-    QFile file(indexPath());
-    if (!file.exists())
+    if (certainlyMissing(indexPath()))
         return out;
+    QFile file(indexPath());
     out.status = Index::Status::Bad;
     if (!file.open(QIODevice::ReadOnly)) {
         out.problem = QStringLiteral("无法读取会话索引（%1）").arg(file.errorString());
@@ -203,7 +263,7 @@ SessionStore::LoadResult SessionStore::load()
     if (!accept(index))
         return out;
     if (!out.found) {
-        const qsizetype orphans = sessionImages(imageDir()).size();
+        const qsizetype orphans = sessionImages(imageDir()).files.size();
         if (orphans > 0)
             out.warnings.append(QStringLiteral("会话索引不见了，%1 里的 %2 张图片没有恢复，已原样保留").arg(imageDir()).arg(orphans));
     }
@@ -222,11 +282,11 @@ SessionStore::LoadResult SessionStore::load()
         const QString path = imagePath(id);
         const QImage image = readImage(path);
         if (image.isNull()) {
-            if (QFileInfo::exists(path)) {
+            if (!certainlyMissing(path)) {
                 // Perhaps only unreadable right now: the file and its entry stay for the next start.
                 kept.pins.append(o);
                 keptIds.insert(id);
-                out.warnings.append(QStringLiteral("一张贴图没有恢复：读不出 %1，文件已保留").arg(path));
+                out.warnings.append(QStringLiteral("一张贴图没有恢复：读不出 %1，记录已保留，下次启动再试").arg(path));
             } else {
                 out.warnings.append(QStringLiteral("一张贴图没有恢复：图片 %1 不见了").arg(path));
             }
@@ -235,17 +295,23 @@ SessionStore::LoadResult SessionStore::load()
         PinState s;
         s.id = id;
         s.image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        s.baseSize = QSizeF(o.value(QStringLiteral("baseWidth")).toDouble(), o.value(QStringLiteral("baseHeight")).toDouble());
+        Fields fields(o);
+        constexpr double kFar = 1e6;  // beyond any desktop
+        s.baseSize = QSizeF(fields.number("baseWidth", 0, 0, kFar), fields.number("baseHeight", 0, 0, kFar));
         if (!(s.baseSize.width() > 0) || !(s.baseSize.height() > 0))
             s.baseSize = image.size();
-        s.zoom = qBound(0.1, o.value(QStringLiteral("zoom")).toDouble(1.0), 8.0);
-        s.opacity = qBound(0.2, o.value(QStringLiteral("opacity")).toDouble(1.0), 1.0);
-        s.compact = o.value(QStringLiteral("compact")).toBool();
-        s.compactAnchorPx = QPointF(o.value(QStringLiteral("anchorX")).toDouble(), o.value(QStringLiteral("anchorY")).toDouble());
-        s.screenName = o.value(QStringLiteral("screen")).toString();
-        s.hasPos = o.value(QStringLiteral("hasPos")).toBool();
-        s.pos = QPoint(o.value(QStringLiteral("x")).toInt(), o.value(QStringLiteral("y")).toInt());
-        s.screenSize = QSize(o.value(QStringLiteral("screenWidth")).toInt(), o.value(QStringLiteral("screenHeight")).toInt());
+        s.zoom = fields.number("zoom", 1.0, PinState::kMinZoom, PinState::kMaxZoom);
+        s.opacity = fields.number("opacity", 1.0, PinState::kMinOpacity, 1.0);
+        s.compact = fields.flag("compact");
+        s.compactAnchorPx = QPointF(fields.number("anchorX", 0, -kFar, kFar), fields.number("anchorY", 0, -kFar, kFar));
+        s.screenName = fields.text("screen");
+        s.hasPos = fields.flag("hasPos");
+        s.pos = QPointF(fields.number("x", 0, -kFar, kFar), fields.number("y", 0, -kFar, kFar)).toPoint();
+        s.screenSize = QSizeF(fields.number("screenWidth", 0, 0, kFar), fields.number("screenHeight", 0, 0, kFar)).toSize();
+        if (!fields.bad().isEmpty()) {
+            out.warnings.append(QStringLiteral("一张贴图的记录有误（%1），这几项已改用默认值：%2")
+                                    .arg(fields.bad().join(QStringLiteral("、")), path));
+        }
         seen.insert(id);
         out.snapshot.pins.append(s);
     }
@@ -281,7 +347,7 @@ void SessionStore::save(const Snapshot &snapshot)
         QMutexLocker lock(&m_mutex);
         for (const QJsonValue &value : index.pins) {
             const QUuid id = QUuid::fromString(value.toObject().value(QStringLiteral("id")).toString());
-            if (!id.isNull() && !m_ours.contains(id))
+            if (!id.isNull() && !m_ours.contains(id) && !certainlyMissing(imagePath(id)))
                 m_kept.pins.append(value);
         }
         m_kept.hidden = index.hidden;
@@ -410,24 +476,43 @@ void SessionStore::writeNow(const Snapshot &snapshot, const Kept &kept, quint64 
         setError(QString());
 }
 
-bool SessionStore::clear(QString *error)
+SessionStore::Cleared SessionStore::clear(QString *error)
 {
     ++m_generation;  // queued writes become no-ops
     flush();
+    QString ignored;
+    QString &why = error ? *error : ignored;
     if (QDir(m_root).exists() && acquire() != Lock::Taken) {
-        if (error)
-            *error = QStringLiteral("没有清除。%1").arg(lastError());
-        return false;
+        why = QStringLiteral("没有清除。%1").arg(lastError());
+        return Cleared::Nothing;
     }
-    // Everything with one of our names goes, also images no index mentions any more.
-    int leftover = 0;
-    const QStringList files = sessionImages(imageDir());
-    for (const QString &file : files) {
-        if (!QFile::remove(file))
-            ++leftover;
+    // Everything with one of our names goes, also images no index mentions any more. What
+    // cannot even be listed must not be reported as gone.
+    const ImageList images = sessionImages(imageDir());
+    if (!images.problem.isEmpty()) {
+        why = QStringLiteral("没有清除：无法查看 %1（%2），里面的图片还在").arg(imageDir(), images.problem);
+        return Cleared::Nothing;
     }
-    if (QFile::exists(indexPath()) && !QFile::remove(indexPath()))
-        ++leftover;
+    QStringList left;
+    int removed = 0;
+    for (const QString &file : images.files + QStringList{indexPath()}) {
+        if (certainlyMissing(file))
+            continue;
+        if (QFile::remove(file))
+            ++removed;
+        else
+            left.append(file);
+    }
+    if (!left.isEmpty()) {
+        constexpr int kNamed = 5;
+        why = QStringLiteral("有 %1 个文件没能删除：\n%2").arg(left.size()).arg(left.first(qMin(kNamed, left.size())).join(QLatin1Char('\n')));
+        if (left.size() > kNamed)
+            why += QStringLiteral("\n……都在 %1 里").arg(sessionDir());
+        if (removed == 0) {
+            why = QStringLiteral("没有清除：") + why;
+            return Cleared::Nothing;
+        }
+    }
     QDir().rmdir(imageDir());  // only when empty
     QDir().rmdir(sessionDir());
     QDir().rmdir(m_root + QStringLiteral("/session"));
@@ -438,10 +523,8 @@ bool SessionStore::clear(QString *error)
         QMutexLocker lock(&m_mutex);
         m_ours.clear();
     }
-    setError(QString());
-    if (leftover > 0 && error)
-        *error = QStringLiteral("有 %1 个文件没能删除，还在 %2").arg(leftover).arg(sessionDir());
-    return leftover == 0;
+    setError(left.isEmpty() ? QString() : why);
+    return left.isEmpty() ? Cleared::All : Cleared::Partly;
 }
 
 void SessionStore::flush()

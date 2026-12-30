@@ -21,7 +21,7 @@ public:
 
     QString name() const override { return QStringLiteral("KDE 层窗口（LayerShellQt，每张贴图一个）"); }
     bool canPosition() const override { return true; }
-    bool keepsAbove() const override { return true; }
+    bool keepsAbove() const override { return m_problem.isEmpty(); }
     bool layerShell() const override { return true; }
     bool concealByTransparency() const override { return true; }
     void preparePin(QWidget *pin, QScreen *screen, const QPoint &posInScreen) override;
@@ -30,6 +30,7 @@ public:
     void prepareOverlay(QWidget *overlay, QScreen *screen) override;
     void showOverlay(QWidget *overlay, QScreen *screen) override;
     void sync() override;
+    QString problem() const override { return m_problem; }
 
 private:
     LayerShellWindowBackend() = default;
@@ -37,6 +38,8 @@ private:
 
     QLibrary m_library;
     const PinDeskLayerShellApi *m_api = nullptr;
+    QString m_problem;
+    PlainWindowBackend m_plain;  // for a selection window that could not become a layer surface
 };
 
 }  // namespace pd

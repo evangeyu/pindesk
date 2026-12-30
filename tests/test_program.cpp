@@ -10,8 +10,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUuid>
 
 #include <memory>
 
@@ -37,6 +39,18 @@ public:
     QString data(const QString &name = {}) const { return path(QStringLiteral(".local/share/pindesk/pindesk")) + name; }
     QString index() const { return data(QStringLiteral("/session/v1/index.json")); }
     QStringList images() const { return QDir(data(QStringLiteral("/session/v1/images"))).entryList({QStringLiteral("*.png")}, QDir::Files); }
+
+    // Which pins a running program has, and which ones are in the saved session.
+    QSet<QString> pins(int display = 101) const { return idsIn(cli({QStringLiteral("list"), QStringLiteral("--json")}, display).out.toUtf8()); }
+    QSet<QString> savedPins() const { return idsIn(read(index())); }
+    static QSet<QString> idsIn(const QByteArray &json)
+    {
+        QSet<QString> ids;
+        const QJsonArray pins = QJsonDocument::fromJson(json).object().value(QStringLiteral("pins")).toArray();
+        for (const QJsonValue &pin : pins)
+            ids.insert(QUuid::fromString(pin.toObject().value(QStringLiteral("id")).toString()).toString(QUuid::WithoutBraces));
+        return ids;
+    }
 
     void write(const QString &name, const QByteArray &bytes) const
     {
@@ -198,15 +212,23 @@ private slots:
         QCOMPARE(standalone.code, 1);
         QCOMPARE(home.images().size(), 1);
 
+        // A refused request changes nothing: what comes after it is saved as if it had not been made.
+        const QSet<QString> ofFirst = home.pins(101);
+        QCOMPARE(ofFirst.size(), 1);
+        QSet<QString> expected = ofFirst;
         if (firstStopsFirst) {
             QVERIFY(home.stop(*first, 101));
+            QCOMPARE(home.cli({"pin", "example.ppm"}, 102).code, 0);
+            const QSet<QString> ofSecond = home.pins(102);
+            QCOMPARE(ofSecond.size(), 2);
+            expected += ofSecond;
             QVERIFY(home.stop(*second, 102));
         } else {
             QVERIFY(home.stop(*second, 102));
             QVERIFY(home.stop(*first, 101));
         }
+        QCOMPARE(home.savedPins(), expected);
         const QJsonArray pins = QJsonDocument::fromJson(home.read(home.index())).object().value("pins").toArray();
-        QVERIFY(!pins.isEmpty());
         for (const QJsonValue &pin : pins) {
             const QString file = home.data("/session/v1/") + pin.toObject().value("image").toString();
             QVERIFY2(!QImage(file).isNull(), qPrintable(file));
@@ -237,13 +259,68 @@ private slots:
         QVERIFY(other);
         QCOMPARE(home.cli({"pin", "example.ppm"}, 101).code, 0);
         QTRY_VERIFY(QFile::exists(home.index()));
+        const QByteArray settings = home.read(".config/pindesk/pindesk.conf");
+        QVERIFY(!settings.isEmpty());
         const Result refused = home.cli({"uninstall", "--purge"}, 102);
         QCOMPARE(refused.code, 1);
-        QVERIFY2(refused.err.contains(QStringLiteral("没有删除保存的会话")), qPrintable(refused.err));
+        QVERIFY2(refused.err.contains(QStringLiteral("没有删除设置和保存的会话")), qPrintable(refused.err));
         QCOMPARE(home.images().size(), 1);
+        QCOMPARE(home.read(".config/pindesk/pindesk.conf"), settings);  // both or neither
         QVERIFY(home.stop(*other, 101));
         home.cli({"uninstall", "--purge"}, 102);
         QVERIFY(!QDir(home.data()).exists());
+        QVERIFY(!QFile::exists(home.path(".config/pindesk/pindesk.conf")));
+    }
+
+    void purgeLeavesOtherFilesAlone()
+    {
+        Home home;
+        const auto program = home.start();
+        QVERIFY(program);
+        QCOMPARE(home.cli({"pin", "example.ppm"}).code, 0);
+        QVERIFY(home.stop(*program));
+        home.write(home.data("/mine.txt"), "keep");
+        const Result result = home.cli({"uninstall", "--purge"});
+        QCOMPARE(QDir(home.data()).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot), QStringList{"mine.txt"});
+        QVERIFY2(result.out.contains(QStringLiteral("还有别的文件")), qPrintable(result.out));
+    }
+
+    void anImageFolderThatCannotBeRead()
+    {
+        Home home;
+        auto program = home.start();
+        QVERIFY(program);
+        QCOMPARE(home.cli({"pin", "example.ppm"}).code, 0);
+        const QSet<QString> pins = home.pins();
+        QVERIFY(home.stop(*program));
+        const QString folder = home.data("/session/v1/images");
+        const auto usual = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner;
+
+        // Nothing may be called cleared that is still there.
+        QVERIFY(QFile::setPermissions(folder, QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        if (!QDir(folder).entryList(QDir::Files).isEmpty()) {
+            QFile::setPermissions(folder, usual);
+            QSKIP("folder permissions do not apply here");
+        }
+        const Result refused = home.cli({"clear-session"});
+        QFile::setPermissions(folder, usual);
+        QCOMPARE(refused.code, 1);
+        QVERIFY2(refused.err.contains(folder), qPrintable(refused.err));
+        QCOMPARE(home.images().size(), 1);
+        QCOMPARE(home.savedPins(), pins);
+
+        // A start at such a moment says what is wrong and does not cost the pin.
+        QVERIFY(QFile::setPermissions(folder, QFileDevice::Permissions()));
+        program = home.start();
+        const QString report = home.cli({"doctor"}).out;
+        const bool stopped = program && home.stop(*program);
+        QFile::setPermissions(folder, usual);
+        QVERIFY(stopped);
+        QVERIFY2(report.contains(QStringLiteral("没有恢复")), qPrintable(report));
+        program = home.start();
+        QVERIFY(program);
+        QCOMPARE(home.pins(), pins);
+        QVERIFY(home.stop(*program));
     }
 
     void clearingWithoutARunningProgram()

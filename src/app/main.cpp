@@ -22,6 +22,8 @@
 #include <QThread>
 #include <QTimer>
 
+#include <optional>
+
 #ifndef PINDESK_VERSION
 #define PINDESK_VERSION "0.0.0"
 #endif
@@ -118,6 +120,47 @@ int runInstall(const pd::Command &command, const QString &cwd)
     return code;
 }
 
+// Removes what this program wrote itself: its settings file and its own data folder. Either both
+// go or, while PinDesk runs in another graphical session of the same user, neither.
+int purge(const QString &settingsFile, const QString &dataDir, QTextStream &out, QTextStream &err)
+{
+    int code = 0;
+    const bool hasData = !dataDir.isEmpty() && QDir(dataDir).exists();
+    std::optional<pd::SessionStore> store;
+    if (hasData) {
+        store.emplace(dataDir);
+        QString why;
+        if (!store->lock(&why)) {
+            err << QStringLiteral("没有删除设置和保存的会话：%1").arg(why) << Qt::endl;
+            return 1;
+        }
+        const QString session = dataDir + QStringLiteral("/session");
+        if (QDir(session).removeRecursively()) {
+            out << QStringLiteral("已删除保存的会话：%1").arg(dataDir) << Qt::endl;
+        } else {
+            err << QStringLiteral("没能删干净保存的会话：%1").arg(session) << Qt::endl;
+            code = 1;
+        }
+    }
+    if (QFile::exists(settingsFile)) {
+        if (QFile::remove(settingsFile)) {
+            out << QStringLiteral("已删除设置：%1").arg(settingsFile) << Qt::endl;
+        } else {
+            err << QStringLiteral("没能删除设置：%1").arg(settingsFile) << Qt::endl;
+            code = 1;
+        }
+    }
+    QDir().rmdir(QFileInfo(settingsFile).absolutePath());  // these only when empty
+    if (hasData) {
+        store->unlock();
+        // From here on the folder may be in use again.
+        if (!QDir().rmdir(dataDir) && QDir(dataDir).exists())
+            out << QStringLiteral("%1 里还有别的文件，没有动").arg(dataDir) << Qt::endl;
+        QDir().rmdir(QFileInfo(dataDir).absolutePath());
+    }
+    return code;
+}
+
 int runUninstall(const pd::Command &command, const QString &cwd)
 {
     QTextStream out(stdout);
@@ -167,29 +210,7 @@ int runUninstall(const pd::Command &command, const QString &cwd)
     const QString settingsFile = QSettings().fileName();
     const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     if (command.purge) {
-        // Only what this program wrote itself: its settings file and its own data folder.
-        if (QFile::exists(settingsFile) && QFile::remove(settingsFile))
-            out << QStringLiteral("已删除设置：%1").arg(settingsFile) << Qt::endl;
-        QDir().rmdir(QFileInfo(settingsFile).absolutePath());  // only when empty
-        if (!dataDir.isEmpty() && QDir(dataDir).exists()) {
-            // The same user may have PinDesk running in another graphical session.
-            pd::SessionStore store(dataDir);
-            QString why;
-            if (!store.lock(&why)) {
-                err << QStringLiteral("没有删除保存的会话：%1").arg(why) << Qt::endl;
-                code = 1;
-            } else {
-                QDir(dataDir + QStringLiteral("/session")).removeRecursively();
-                store.unlock();
-                if (QDir(dataDir).removeRecursively()) {
-                    out << QStringLiteral("已删除保存的会话：%1").arg(dataDir) << Qt::endl;
-                    QDir().rmdir(QFileInfo(dataDir).absolutePath());
-                } else {
-                    err << QStringLiteral("没能删干净保存的会话：%1").arg(dataDir) << Qt::endl;
-                    code = 1;
-                }
-            }
-        }
+        code = qMax(code, purge(settingsFile, dataDir, out, err));
     } else if (QFile::exists(settingsFile) || QDir(dataDir).exists()) {
         out << QStringLiteral("设置和保存的会话没有动（uninstall --purge 会一并删除）") << Qt::endl;
     }

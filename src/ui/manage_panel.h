@@ -39,10 +39,15 @@ signals:
     void savePinRequested(const QUuid &id);
     void revealPinRequested(const QUuid &id);
     void clearSessionRequested();
+    // This window became the active one, or stopped being it.
+    void frontChanged(bool front);
+    void used();  // a click or a key in it
 
 protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void changeEvent(QEvent *event) override;
     void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
 
 private:

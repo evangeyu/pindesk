@@ -8,6 +8,8 @@
 //   second process (another graphical session of the same user) keeps its pins in memory.
 // - Nothing is written or removed before the existing index has been read and understood,
 //   and only images this store loaded or wrote itself are ever cleaned up.
+// "Not there" always means that the system said so. A file or folder that cannot be looked at
+// (permissions, a failing disk) counts as there: its entry is kept, and nothing is reported gone.
 #pragma once
 
 #include "core/pin_manager.h"
@@ -45,7 +47,7 @@ public:
     struct LoadResult {
         bool found = false;      // an index file exists
         Snapshot snapshot;
-        QStringList warnings;    // entries that could not be restored
+        QStringList warnings;    // entries that could not be restored, or not completely
     };
 
     explicit SessionStore(const QString &root, QObject *parent = nullptr);
@@ -59,9 +61,13 @@ public:
     // Queued on one worker thread: new images first, then the index (atomic replace),
     // then images of closed pins. Later calls supersede earlier ones.
     void save(const Snapshot &snapshot);
-    // Removes this application's session files, also protected ones, and invalidates queued
-    // writes. False when another process uses the folder or something could not be removed.
-    bool clear(QString *error = nullptr);
+    enum class Cleared {
+        All,
+        Partly,   // `error` names the files that are left
+        Nothing,  // refused or failed before anything was removed: everything goes on as before
+    };
+    // Removes this application's session files, also protected ones, and invalidates queued writes.
+    Cleared clear(QString *error = nullptr);
     void flush();  // waits for queued writes
     // Why the pins are currently not (all) on disk; empty when everything is fine.
     QString lastError() const;

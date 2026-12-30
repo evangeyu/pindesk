@@ -13,10 +13,12 @@
 #include "platform/window_backend.h"
 #include "storage/session_store.h"
 
+#include <QDeadlineTimer>
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QSettings>
 #include <QTimer>
 
@@ -112,6 +114,7 @@ private:
     void saveNow();
     void restoreSession();
     bool clearSession(QString *message);
+    QStringList sessionProblems() const;  // for the user: what is wrong now, and what was at the start
     void clearSessionInteractive(QWidget *parent);
     QString saveBeforeQuit();
 
@@ -119,6 +122,13 @@ private:
     void createTrayIcon(int attempt);
     void updateTrayMenu();
     void showPanel();
+    bool stepsAside(const QUuid &id, const PinWindow *window) const;
+    void askFor(const QUuid &id);
+    void setPanelInFront(bool on);
+    void onPanelFrontChanged(bool front);
+    void onPanelLeft();
+    void focusMovesOn();
+    void reportWindowProblem();
     void refreshPanelStatus();
     void notify(const QString &text, bool warning = false);
     void setupHotkeys();
@@ -166,6 +176,12 @@ private:
     QHash<QString, MeasuredScale> m_screenScale;  // learned from exact frames; Qt rounds fractional scales up
     QHash<QUuid, Displaced> m_displaced;
     int m_dialogs = 0;  // modal dialogs that are open; pins step aside meanwhile
+    bool m_panelInFront = false;  // the pins on its screen step aside
+    QSet<QUuid> m_askedFor;       // ... except these
+    QTimer m_panelLeave;
+    QDeadlineTimer m_panelReturns;  // until then it does not get the focus because the user turned to it
+    QStringList m_restoreWarnings;
+    QString m_windowProblem;
     QString m_lastScreenName;
     QStringList m_startupNotes;
     QStringList m_captureNotes;

@@ -19,6 +19,7 @@
 #include <QUrl>
 
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 namespace pd {
@@ -32,14 +33,26 @@ const QString kRequest = QStringLiteral("org.freedesktop.portal.Request");
 // Whether the file named in the portal's reply is one it made for this request: a regular
 // file of this user (no link to something else), created after the request was sent. When
 // in doubt the answer is no; the file then simply stays where the portal put it.
-bool madeForRequest(const QString &path, const QDateTime &asked)
+bool madeForRequest(const QString &path, qint64 askedMs)
 {
     struct stat st;
     if (::lstat(QFile::encodeName(path).constData(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid() || st.st_nlink != 1)
         return false;
     const QFileInfo info(path);
     const QDateTime born = info.birthTime();
-    return (born.isValid() ? born : info.lastModified()) >= asked;
+    const qint64 bornMs = (born.isValid() ? born : info.lastModified()).toMSecsSinceEpoch();
+    if (bornMs % 1000 == 0)
+        askedMs -= askedMs % 1000;  // a file system that stores whole seconds only
+    return bornMs >= askedMs;
+}
+
+// The clock files are stamped with. It moves in steps of a few milliseconds, so the precise one
+// can already be ahead of a file that is created later.
+qint64 fileClockMs()
+{
+    timespec now{};
+    ::clock_gettime(CLOCK_REALTIME_COARSE, &now);
+    return qint64(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
 }
 }  // namespace
 
@@ -90,7 +103,7 @@ void PortalScreenCapture::request(bool interactive)
     }
     m_active = true;
     m_interactive = interactive;
-    m_started = QDateTime::currentDateTime();
+    m_startedMs = fileClockMs();
     const quint64 generation = ++m_generation;
 
     // Subscribe to the expected request path before calling, so the answer cannot be missed.
@@ -192,7 +205,7 @@ void PortalScreenCapture::onResponse(uint response, const QVariantMap &results)
     }
     // KDE's portal leaves its picture of the whole desktop in the Pictures folder. It is
     // removed once its content is safely in memory, and only when it was made for this request.
-    if (m_removeFile && madeForRequest(path, m_started))
+    if (m_removeFile && madeForRequest(path, m_startedMs))
         QFile::remove(path);
     handleImage(image);
 }

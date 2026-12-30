@@ -52,6 +52,32 @@ static void overwrite(const QString &path, const QByteArray &bytes)
     file.write(bytes);
 }
 
+static QSet<QUuid> idsOf(const QList<PinState> &pins)
+{
+    QSet<QUuid> ids;
+    for (const PinState &s : pins)
+        ids.insert(s.id);
+    return ids;
+}
+
+// Changes what a folder allows, for as long as this object lives. Root is not stopped by that.
+class Mode
+{
+public:
+    Mode(const QString &path, QFileDevice::Permissions mode) : m_path(path) { QFile::setPermissions(path, mode); }
+    ~Mode() { QFile::setPermissions(m_path, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner); }
+    Q_DISABLE_COPY_MOVE(Mode)
+    static bool works()
+    {
+        QTemporaryDir dir;
+        const Mode closed(dir.path(), {});
+        return !QFile(dir.path() + QStringLiteral("/x")).open(QIODevice::WriteOnly);
+    }
+
+private:
+    QString m_path;
+};
+
 // One saved session with these pins, written by a store that is gone again.
 static void savedSession(const QTemporaryDir &dir, const QList<PinState> &pins, const QSet<QUuid> &hidden = {})
 {
@@ -191,7 +217,7 @@ private slots:
         // Clearing is the user's decision; after that saving works again.
         SessionStore store(dir.path());
         store.load();
-        QVERIFY(store.clear());
+        QCOMPARE(store.clear(), SessionStore::Cleared::All);
         QVERIFY(!QFile::exists(imageOf(dir, a)));
         QVERIFY(store.lastError().isEmpty());
         store.save({{a}, {}});
@@ -248,7 +274,7 @@ private slots:
         second.save({{b}, {}});
         second.flush();
         QString why;
-        QVERIFY(!second.clear(&why));
+        QCOMPARE(second.clear(&why), SessionStore::Cleared::Nothing);
         QVERIFY(!why.isEmpty());
         QCOMPARE(bytesOf(indexOf(dir)), index);
         QVERIFY(QFile::exists(imageOf(dir, a)));
@@ -312,6 +338,147 @@ private slots:
 #endif
     }
 
+    void clearSaysSoWhenItCannotLook()
+    {
+        if (!Mode::works())
+            QSKIP("folder permissions do not apply here");
+        QTemporaryDir dir;
+        const PinState a = pin(Qt::red), b = pin(Qt::blue);
+        savedSession(dir, {a});
+        const QString images = dir.path() + QStringLiteral("/session/v1/images");
+        SessionStore store(dir.path());
+        QCOMPARE(store.load().snapshot.pins.size(), 1);
+        for (const QFileDevice::Permissions mode : {QFileDevice::Permissions(QFileDevice::WriteOwner | QFileDevice::ExeOwner), QFileDevice::Permissions()}) {
+            const Mode closed(images, mode);
+            QString why;
+            QCOMPARE(store.clear(&why), SessionStore::Cleared::Nothing);
+            QVERIFY2(why.contains(images), qPrintable(why));
+        }
+        QVERIFY(QFile::exists(imageOf(dir, a)));
+        QVERIFY(QFile::exists(indexOf(dir)));
+        // Refused means unchanged: saving goes on, and the next attempt can succeed.
+        store.save({{a, b}, {}});
+        store.flush();
+        QVERIFY(QFile::exists(imageOf(dir, b)));
+        QCOMPARE(store.clear(), SessionStore::Cleared::All);
+        QVERIFY(!QDir(dir.path() + QStringLiteral("/session")).exists());
+    }
+
+    void clearNamesWhatIsLeft()
+    {
+        if (!Mode::works())
+            QSKIP("folder permissions do not apply here");
+        QTemporaryDir dir;
+        const PinState a = pin(Qt::red);
+        savedSession(dir, {a});
+        const QString session = dir.path() + QStringLiteral("/session/v1");
+        const auto readOnly = QFileDevice::ReadOwner | QFileDevice::ExeOwner;
+        SessionStore store(dir.path());
+        QString why;
+        {
+            const Mode images(session + QStringLiteral("/images"), readOnly);
+            {
+                const Mode index(session, readOnly);
+                QCOMPARE(store.clear(&why), SessionStore::Cleared::Nothing);  // not one file could go
+                QVERIFY(QFile::exists(indexOf(dir)));
+            }
+            QCOMPARE(store.clear(&why), SessionStore::Cleared::Partly);
+            QVERIFY2(why.contains(imageOf(dir, a)), qPrintable(why));
+            QVERIFY(store.lastError().contains(imageOf(dir, a)));
+            QVERIFY(!QFile::exists(indexOf(dir)));
+        }
+        QCOMPARE(store.clear(), SessionStore::Cleared::All);
+        QVERIFY(!QFile::exists(imageOf(dir, a)));
+        QVERIFY(store.lastError().isEmpty());
+    }
+
+    void aFolderThatCannotBeEnteredCostsNothing_data()
+    {
+        QTest::addColumn<QString>("folder");
+        QTest::addColumn<bool>("readable");  // the index itself
+        QTest::newRow("images") << QStringLiteral("/session/v1/images") << true;
+        QTest::newRow("session") << QStringLiteral("/session/v1") << false;
+    }
+    void aFolderThatCannotBeEnteredCostsNothing()
+    {
+        if (!Mode::works())
+            QSKIP("folder permissions do not apply here");
+        QFETCH(QString, folder);
+        QFETCH(bool, readable);
+        QTemporaryDir dir;
+        const PinState a = pin(Qt::red), b = pin(Qt::green), c = pin(Qt::blue);
+        savedSession(dir, {a, b}, {a.id});
+        {
+            const Mode closed(dir.path() + folder, {});
+            SessionStore store(dir.path());
+            const SessionStore::LoadResult loaded = store.load();
+            QVERIFY(loaded.found);
+            QVERIFY(loaded.snapshot.pins.isEmpty());
+            QCOMPARE(store.access(), readable ? SessionStore::Access::Ready : SessionStore::Access::Protected);
+            QCOMPARE(loaded.warnings.size(), readable ? 2 : 0);
+            QCOMPARE(store.lastError().isEmpty(), readable);
+            store.save({{c}, {}});
+            store.flush();
+        }
+        SessionStore store(dir.path());
+        const SessionStore::LoadResult loaded = store.load();
+        QCOMPARE(idsOf(loaded.snapshot.pins), readable ? (QSet<QUuid>{a.id, b.id, c.id}) : (QSet<QUuid>{a.id, b.id}));
+        QCOMPARE(loaded.snapshot.hidden, QSet<QUuid>{a.id});
+        QVERIFY(loaded.warnings.isEmpty());
+    }
+
+    void entriesWithoutAnImageAreNotCarriedAlong()
+    {
+        QTemporaryDir dir;
+        const PinState a = pin(Qt::red), b = pin(Qt::green), c = pin(Qt::blue);
+        savedSession(dir, {a, b});
+        QVERIFY(QFile::remove(imageOf(dir, b)));
+        {
+            SessionStore store(dir.path());  // no load(): restoring was off at the start
+            store.save({{c}, {}});
+            store.flush();
+        }
+        SessionStore store(dir.path());
+        const SessionStore::LoadResult loaded = store.load();
+        QCOMPARE(idsOf(loaded.snapshot.pins), (QSet<QUuid>{a.id, c.id}));
+        QVERIFY(loaded.warnings.isEmpty());
+    }
+
+    void aBadFieldGetsItsDefaultAndIsReported()
+    {
+        QTemporaryDir dir;
+        PinState a = pin(Qt::red);
+        a.zoom = 2;
+        a.opacity = 0.5;
+        const PinState b = pin(Qt::blue);
+        savedSession(dir, {a, b});
+        QJsonObject root = QJsonDocument::fromJson(bytesOf(indexOf(dir))).object();
+        QJsonArray pins = root.value(QStringLiteral("pins")).toArray();
+        QJsonObject first = pins.at(0).toObject();
+        first.insert(QStringLiteral("zoom"), QStringLiteral("big"));
+        first.insert(QStringLiteral("compact"), QStringLiteral("yes"));
+        first.insert(QStringLiteral("x"), QJsonArray{1});
+        first.insert(QStringLiteral("baseWidth"), -5);
+        first.remove(QStringLiteral("anchorX"));  // only missing: nothing to report
+        pins.replace(0, first);
+        root.insert(QStringLiteral("pins"), pins);
+        overwrite(indexOf(dir), QJsonDocument(root).toJson());
+
+        SessionStore store(dir.path());
+        const SessionStore::LoadResult loaded = store.load();
+        QCOMPARE(loaded.snapshot.pins.size(), 2);
+        const PinState &s = loaded.snapshot.pins.first();
+        QCOMPARE(s.zoom, 1.0);
+        QVERIFY(!s.compact);
+        QCOMPARE(s.pos, QPoint(0, 80));
+        QCOMPARE(s.baseSize, QSizeF(40, 30));
+        QCOMPARE(s.opacity, 0.5);  // the good ones stay
+        QCOMPARE(loaded.warnings.size(), 1);
+        for (const char *name : {"zoom", "compact", "x", "baseWidth"})
+            QVERIFY2(loaded.warnings.first().contains(QLatin1String(name)), qPrintable(loaded.warnings.first()));
+        QVERIFY(!loaded.warnings.first().contains(QLatin1String("anchorX")));
+    }
+
     void clearRemovesOnlyTheSession()
     {
         QTemporaryDir dir;
@@ -324,7 +491,7 @@ private slots:
         SessionStore store(dir.path());
         store.save({{pin(Qt::red), pin(Qt::blue)}, {}});
         store.flush();
-        QVERIFY(store.clear());
+        QCOMPARE(store.clear(), SessionStore::Cleared::All);
         QVERIFY(!QFile::exists(dir.path() + QStringLiteral("/session/v1/index.json")));
         QVERIFY(!QDir(dir.path() + QStringLiteral("/session")).exists());
         QVERIFY(QFile::exists(exported.fileName()));

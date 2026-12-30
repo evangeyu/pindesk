@@ -90,6 +90,11 @@ ManagePanel::ManagePanel(PinManager *pins, QWidget *parent) : QWidget(parent), m
         emit revealPinRequested(QUuid::fromString(item->data(Qt::UserRole).toString()));
     });
 
+    const QList<QWidget *> parts = findChildren<QWidget *>();
+    for (QWidget *part : parts)
+        part->installEventFilter(this);
+    installEventFilter(this);
+
     if (m_pins) {
         connect(m_pins, &PinManager::added, this, &ManagePanel::refresh);
         connect(m_pins, &PinManager::removed, this, &ManagePanel::refresh);
@@ -150,6 +155,24 @@ void ManagePanel::showEvent(QShowEvent *event)
     rebuild();
 }
 
+void ManagePanel::hideEvent(QHideEvent *event)
+{
+    QWidget::hideEvent(event);
+    emit frontChanged(false);
+}
+
+bool ManagePanel::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::MouseButtonPress) {
+        emit used();
+    } else if (event->type() == QEvent::KeyPress) {
+        const int key = static_cast<QKeyEvent *>(event)->key();
+        if (key != Qt::Key_Escape && key != Qt::Key_Control && key != Qt::Key_Shift && key != Qt::Key_Alt && key != Qt::Key_Meta)
+            emit used();
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
 QPixmap ManagePanel::thumbnail(const QUuid &id, const QImage &image)
 {
     Thumbnail &known = m_thumbnails[id];
@@ -187,6 +210,8 @@ void ManagePanel::rebuild()
 void ManagePanel::changeEvent(QEvent *event)
 {
     QWidget::changeEvent(event);
+    if (event->type() == QEvent::ActivationChange)
+        emit frontChanged(isActiveWindow());
     if (event->type() == QEvent::ActivationChange && isActiveWindow() && m_pastePending) {
         m_pastePending = false;
         m_hint->hide();
