@@ -767,7 +767,7 @@ ctest --preset linux-release
 | 嵌套 KWin 里的界面测试 | 已有。M3 加：100% 和 1.475 两种缩放下的裁剪、旋转、贴边、收缩状态 |
 | 真机验收 | 每个里程碑按 §10 的清单过一遍：本机 KDE Wayland（两块屏都启用），以及由你在 Windows、GNOME、Mac 上各过一遍 |
 
-目前没有自动构建。Windows 和 macOS 的代码在本机都编不了：Windows 部分可以在本机做语法和类型检查，macOS 部分用自己写的替身头文件和替身函数做过类型检查和流程检查，但替身是照资料写的，第一次真正编译仍要在 Mac 上。
+推送后由 GitHub Actions 在 macOS 15、macOS 26 和 Windows 上编译、跑单元测试、把打好的包启动一次（`.github/workflows/build.yml`）。Windows 和 macOS 的代码在本机都编不了：Windows 部分可以在本机做语法和类型检查，macOS 部分用自己写的替身头文件和替身函数做过类型检查和流程检查，但替身是照资料写的，真正的编译以 GitHub 上的结果为准，截图、置顶和热键仍要在真机上看。
 
 ## 10. 里程碑与验收
 

@@ -1,0 +1,38 @@
+{
+  "problemMatcher": [
+    {
+      "owner": "clang",
+      "pattern": [
+        {
+          "regexp": "^(.+?):(\\d+):(\\d+):\\s+(?:fatal )?(error|warning):\\s+(.*)$",
+          "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5
+        }
+      ]
+    },
+    {
+      "owner": "msvc",
+      "pattern": [
+        {
+          "regexp": "^(.+?)\\((\\d+)\\)\\s*:\\s+(?:fatal )?(error|warning)\\s+([A-Z]+\\d+)\\s*:\\s+(.*)$",
+          "file": 1, "line": 2, "severity": 3, "code": 4, "message": 5
+        }
+      ]
+    },
+    {
+      "owner": "cmake",
+      "pattern": [
+        { "regexp": "^CMake Error at (.+?):(\\d+)", "file": 1, "line": 2 },
+        { "regexp": "^\\s+(.+)$", "message": 1 }
+      ]
+    },
+    {
+      "owner": "linker-and-tests",
+      "pattern": [
+        {
+          "regexp": "^(ld: .+|clang\\+\\+: error: .+|\\s+\".+\", referenced from:|.+ : (?:fatal )?error LNK\\d+: .+|FAIL!  : .+|QFATAL : .+)$",
+          "message": 1
+        }
+      ]
+    }
+  ]
+}

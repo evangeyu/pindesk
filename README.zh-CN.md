@@ -266,6 +266,9 @@ python3 tests/desktop/run_nested.py --real-portal
 程序运行期间结束门户进程，检查新的门户起来后 Ctrl+Alt+1 重新生效；另外对贴图和选区真的按 Alt+F4。
 需要 `kwin_wayland`、`kscreen-doctor`、`dbus-run-session` 和 python3 的 `dbus`、`gi` 模块。
 
+每次推送（只改文档的除外），GitHub 会在 macOS 和 Windows 上编译程序，跑 `test_program` 以外的单元测试，把打好的包启动一次，
+并把磁盘映像和 ZIP 保留 14 天（`.github/workflows/build.yml`）。截图、窗口置顶、热键这些要真实桌面的部分不在其中。
+
 环境变量：`PINDESK_CAPTURE_BACKEND=kwin|portal|qt` 强制取图方式，`PINDESK_LAYER_SHELL=0|1` 强制贴图窗口方式。
 
 ## 没有验证的部分

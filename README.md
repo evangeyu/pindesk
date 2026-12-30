@@ -323,6 +323,10 @@ from KDE. It ends the portal's process while the program runs and checks that Ct
 It also really presses Alt+F4 on pins and on the selection.
 They need `kwin_wayland`, `kscreen-doctor`, `dbus-run-session` and the Python 3 modules `dbus` and `gi`.
 
+On every push that changes more than documents, GitHub compiles the program on macOS and Windows, runs the unit tests there except
+`test_program`, starts the packaged program once and keeps the disk image and the ZIP for 14 days (`.github/workflows/build.yml`).
+What needs a real desktop, such as captures, windows that stay on top and hotkeys, is not covered by that.
+
 Environment variables: `PINDESK_CAPTURE_BACKEND=kwin|portal|qt` forces the capture method, `PINDESK_LAYER_SHELL=0|1` the kind of
 pin windows.
 

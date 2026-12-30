@@ -23,6 +23,13 @@ include(CTest)
 # QNativeInterface::QWaylandApplication needs Qt 6.5; development and testing used Qt 6.8.
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network)
 
+# Qt 6.8 links AGL. The SDK of macOS 26 does not have it any more, and nothing here uses it.
+if(APPLE AND TARGET WrapOpenGL::WrapOpenGL)
+  get_target_property(opengl_libraries WrapOpenGL::WrapOpenGL INTERFACE_LINK_LIBRARIES)
+  list(FILTER opengl_libraries EXCLUDE REGEX "AGL(\\.framework.*)?$")
+  set_target_properties(WrapOpenGL::WrapOpenGL PROPERTIES INTERFACE_LINK_LIBRARIES "${opengl_libraries}")
+endif()
+
 # --- core: images, geometry, the pin set, session files. Qt Core and Gui only. ---------
 add_library(pd_core STATIC
   src/core/geometry.cpp

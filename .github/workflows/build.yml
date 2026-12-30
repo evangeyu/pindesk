@@ -1,0 +1,116 @@
+# SPDX-FileCopyrightText: 2026 EvangeYu
+# SPDX-License-Identifier: MIT
+# Compiles the program on macOS and Windows, runs the unit tests there, and starts the packaged program once.
+# Whatever needs a real desktop (captures, windows that stay on top, hotkeys) still has to be tried by hand.
+name: build
+
+on:
+  push:
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  QT_VERSION: "6.8.3"
+
+jobs:
+  macos:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]  # Xcode 16 and Xcode 26
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Show errors on the summary page
+        run: echo "::add-matcher::.github/problems.json"
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06  # v4.5.0
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: clang_64
+          cache: true
+      - name: Configure
+        run: cmake --preset macos-release -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+      - name: Build
+        run: cmake --build --preset macos-release
+      - name: Unit tests
+        run: ctest --preset macos-release
+      - name: Disk image
+        run: cd build/macos-release && cpack
+      - name: The app in the disk image runs without the Qt it was built with
+        timeout-minutes: 3
+        run: |
+          mv "$QT_ROOT_DIR" "$QT_ROOT_DIR.away"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image" build/macos-release/*.dmg
+          app="$RUNNER_TEMP/image/PinDesk.app"
+          codesign --verify --deep --strict "$app"
+          lipo -archs "$app/Contents/MacOS/PinDesk"
+          "$app/Contents/MacOS/PinDesk" --version
+          "$app/Contents/MacOS/PinDesk" doctor
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: matrix.os == 'macos-15'
+        with:
+          name: PinDesk-macOS
+          path: build/macos-release/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    name: windows-2022
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Show errors on the summary page
+        run: echo "::add-matcher::.github/problems.json"
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06  # v4.5.0
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: win64_msvc2022_64
+          cache: true
+      - name: Configure and build
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake --preset windows-release -DCMAKE_CXX_COMPILER=cl "-DCMAKE_PREFIX_PATH=%QT_ROOT_DIR%" || exit /b 1
+          cmake --build --preset windows-release || exit /b 1
+      - name: Unit tests
+        run: ctest --preset windows-release
+      - name: ZIP package
+        # By its full path: Chocolatey has a cpack of its own.
+        run: cd build/windows-release && "$(dirname "$(command -v cmake)")/cpack" -G ZIP
+      - name: The program in the package runs without the Qt it was built with
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          Rename-Item $env:QT_ROOT_DIR "$(Split-Path -Leaf $env:QT_ROOT_DIR).away"
+          Expand-Archive (Get-Item build/windows-release/*.zip) "$env:RUNNER_TEMP/package"
+          $program = (Get-ChildItem "$env:RUNNER_TEMP/package" -Recurse -Filter pindesk.exe).FullName
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          foreach ($command in '--version', 'doctor') {
+            $run = Start-Process $program $command -Wait -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP/out.txt"
+            Get-Content "$env:RUNNER_TEMP/out.txt" -Encoding utf8
+            if ($run.ExitCode -ne 0) { throw "pindesk $command ended with $($run.ExitCode)" }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: PinDesk-Windows
+          path: build/windows-release/*.zip
+          if-no-files-found: error
+          retention-days: 14
