@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 #include "platform/windows/win_hotkeys.h"
 
 #include "platform/platform.h"

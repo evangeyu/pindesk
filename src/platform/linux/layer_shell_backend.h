@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // KDE Plasma (and other layer-shell compositors): each pin is its own layer surface
 // on one output, above normal windows, placed by margins from the output's corner.
 #pragma once

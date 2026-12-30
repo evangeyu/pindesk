@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Two-screen desktop test of pindesk-claude inside an isolated, nested KWin.
+# SPDX-FileCopyrightText: 2026 喻斌强
+# SPDX-License-Identifier: MIT
+"""Two-screen desktop test of pindesk inside an isolated, nested KWin.
 
 Nothing here touches the real desktop session: the script starts its own D-Bus session,
 its own headless KWin with two virtual outputs (1280x800 at scale 1.0 and 1280x800 at
@@ -35,7 +37,7 @@ S1_X = 1280  # logical x of the second screen
 # ---------------------------------------------------------------------------------------
 def outer(args):
     build = os.path.abspath(args.build)
-    for needed in ("pindesk-claude", "pindesk_test_pattern", "libpindesk_layershell.so"):
+    for needed in ("pindesk", "pindesk_test_pattern", "libpindesk_layershell.so"):
         if not os.path.exists(os.path.join(build, needed)):
             sys.exit("missing %s in %s: build the project first" % (needed, build))
     for tool in ("kwin_wayland", "dbus-run-session", "kscreen-doctor"):
@@ -168,7 +170,7 @@ class Bed:
         self.build = build
         self.restricted = restricted
         self.real_portal = real_portal
-        self.app_path = os.path.join(build, "pindesk-claude")
+        self.app_path = os.path.join(build, "pindesk")
         self.home = os.environ["HOME"]
         self.procs = []
         self.app = None
@@ -726,7 +728,7 @@ def scenario_session_restore(t):
     before = t.wait_pins(2)
     t.cli("toggle")
     t.stop_app()
-    index = os.path.join(t.home, ".local/share/pinscrap-claude/pindesk-claude/session/v1/index.json")
+    index = os.path.join(t.home, ".local/share/pindesk/pindesk/session/v1/index.json")
     t.check(os.path.exists(index), "session written on quit")
     t.start_app()
     after = t.pins()
@@ -796,8 +798,8 @@ def scenario_not_authorised(t):
     t.equal(result.returncode, 0, "uninstall-desktop")
 
 
-ENTRY = ".local/share/applications/io.github.pindesk_claude.desktop"
-AUTOSTART = ".config/autostart/io.github.pindesk_claude.desktop"
+ENTRY = ".local/share/applications/io.github.pindesk.desktop"
+AUTOSTART = ".config/autostart/io.github.pindesk.desktop"
 DEFAULT_KEYS = {"capture": "Ctrl+Alt+1", "toggle": "Ctrl+Alt+2", "paste": "Ctrl+Alt+V",
                 "capture_copy": "", "undo_close": "", "manage": ""}
 
@@ -828,7 +830,7 @@ def scenario_shortcuts(t):
     t.equal({b["id"]: b["trigger"] for b in d["shortcutBindings"]}, DEFAULT_KEYS, "default keys")
     t.check(d["autostart"] and d["desktopEntry"] == entry, "the report shows the entry and start at login")
     m = t.mock_state()
-    t.equal(m["appIds"], ["io.github.pindesk_claude"], "the desktop knows the program under its own name")
+    t.equal(m["appIds"], ["io.github.pindesk"], "the desktop knows the program under its own name")
     t.equal(len(m["binds"]), 1, "the desktop was asked to bind once")
     t.equal({b[0]: b[2] for b in m["binds"][0]},
             {"capture": "CTRL+ALT+1", "toggle": "CTRL+ALT+2", "paste": "CTRL+ALT+v", "capture_copy": "", "undo_close": "",
@@ -902,11 +904,11 @@ def scenario_shortcuts(t):
     t.check(not os.path.exists(entry) and not os.path.exists(autostart), "launcher entry and start at login removed")
     t.wait(lambda: t.app.poll() is not None, "the main process to exit")
     t.equal(t.cli("list").returncode, 3, "no main process is left")
-    icon = os.path.join(t.home, ".local/share/icons/hicolor/scalable/apps/pindesk-claude.svg")
+    icon = os.path.join(t.home, ".local/share/icons/hicolor/scalable/apps/pindesk.svg")
     t.check(not os.path.exists(icon), "icon removed")
 
     # Install with nothing running: it starts the main process itself.
-    settings = os.path.join(t.home, ".config/pinscrap-claude/pindesk-claude.conf")
+    settings = os.path.join(t.home, ".config/pindesk/pindesk.conf")
     os.makedirs(os.path.dirname(settings), exist_ok=True)
     open(settings, "w").write("[session]\nrestore=true\n")
     try:
@@ -923,7 +925,7 @@ def scenario_shortcuts(t):
         t.equal(result.returncode, 0, "uninstall --purge: %s" % (result.stderr.strip() or "ok"))
         t.equal(t.cli("list").returncode, 3, "the main process it started is gone")
         t.check(not os.path.exists(settings), "settings deleted")
-        t.check(not os.path.exists(os.path.join(t.home, ".local/share/pinscrap-claude/pindesk-claude")), "saved session deleted")
+        t.check(not os.path.exists(os.path.join(t.home, ".local/share/pindesk/pindesk")), "saved session deleted")
         t.check(not os.path.exists(entry), "launcher entry removed")
     finally:
         t.cli("quit")
@@ -970,7 +972,7 @@ def scenario_real_shortcuts(t):
 
     def component_shortcuts():
         try:
-            path = accel.getComponent("io.github.pindesk_claude")
+            path = accel.getComponent("io.github.pindesk")
         except dbus.DBusException:
             return None
         component = dbus.Interface(bus.get_object("org.kde.kglobalaccel", path), "org.kde.kglobalaccel.Component")
@@ -1064,13 +1066,13 @@ def inner(args):
     if args.only:
         wanted = args.only.split(",")
         scenarios = [s for s in scenarios if s[0] in wanted]
-    settings = os.path.join(bed.home, ".config/pinscrap-claude/pindesk-claude.conf")
+    settings = os.path.join(bed.home, ".config/pindesk/pindesk.conf")
     try:
         if args.restricted:
             authorise_python(bed.home)
         # Before anything else: the first Qt program in the session would start the real portal.
         # The rule file shipped for ordinary-window mode, imported the way System Settings does it.
-        rule = open(os.path.join(REPO, "packaging", "linux", "PinDesk-Claude.kwinrule")).read()
+        rule = open(os.path.join(REPO, "packaging", "linux", "PinDesk.kwinrule")).read()
         body = rule.split("]", 1)[1]
         os.makedirs(os.path.join(bed.home, ".config"), exist_ok=True)
         open(os.path.join(bed.home, ".config", "kwinrulesrc"), "w").write(
@@ -1111,7 +1113,7 @@ def inner(args):
                 bed.cli("quit")  # a main process that `install` started itself
                 for proc in list(bed.procs)[fixed:]:  # everything but the portal stand-in and the compositor
                     bed.stop(proc)
-                shutil.rmtree(os.path.join(bed.home, ".local/share/pinscrap-claude"), ignore_errors=True)
+                shutil.rmtree(os.path.join(bed.home, ".local/share/pindesk"), ignore_errors=True)
                 if not args.restricted:
                     for leftover in (ENTRY, AUTOSTART):
                         if os.path.exists(os.path.join(bed.home, leftover)):

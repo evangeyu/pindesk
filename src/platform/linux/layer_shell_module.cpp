@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // Built as a separate module that links LayerShellQt.
 #include "platform/linux/layer_shell_api.h"
 

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // Optional restore of unclosed pins: session/v1/index.json plus images/<uuid>.png
 // under the application's own data directory. Only the main process writes here.
 #pragma once

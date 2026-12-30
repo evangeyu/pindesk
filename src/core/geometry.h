@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // Pixel mapping shared by selection, zoom and compact view.
 // Image pixels are the reference for cropping, copying and export.
 #pragma once

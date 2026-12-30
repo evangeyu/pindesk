@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // One capture round on screen: one overlay per screen that has a frame.
 // Whichever screen receives the press owns the selection.
 #pragma once

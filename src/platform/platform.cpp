@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 #include "platform/platform.h"
 
 #include "platform/qt/qt_screen_capture.h"
@@ -131,7 +133,7 @@ QList<CaptureBackend *> createCaptureBackends(QObject *parent, bool removePortal
 
 QString desktopId()
 {
-    return QStringLiteral("io.github.pindesk_claude");
+    return QStringLiteral("io.github.pindesk");
 }
 
 #ifndef Q_OS_LINUX

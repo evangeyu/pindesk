@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 #include "platform/window_backend.h"
 
 #include <QCoreApplication>

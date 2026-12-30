@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // Boundary between the main program and the optional LayerShellQt module.
 // The main program never links LayerShellQt: when the module or the library is
 // missing or does not match, pins fall back to ordinary windows.

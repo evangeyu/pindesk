@@ -1,4 +1,6 @@
-// pindesk-claude: capture a region of the screen and keep it on the desktop.
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
+// pindesk: capture a region of the screen and keep it on the desktop.
 #include "app/cli.h"
 #include "app/controller.h"
 #include "app/ipc.h"
@@ -35,9 +37,9 @@ void print(const pd::ipc::Reply &reply)
 
 void setIdentity()
 {
-    // Separate from other builds of the same plan, so they can run side by side.
-    QCoreApplication::setOrganizationName(QStringLiteral("pinscrap-claude"));
-    QCoreApplication::setApplicationName(QStringLiteral("pindesk-claude"));
+    // Names the settings file and the folder of the saved session.
+    QCoreApplication::setOrganizationName(QStringLiteral("pindesk"));
+    QCoreApplication::setApplicationName(QStringLiteral("pindesk"));
     QCoreApplication::setApplicationVersion(QStringLiteral(PINDESK_VERSION));
 }
 
@@ -103,7 +105,7 @@ int runInstall(const pd::Command &command, const QString &cwd)
         QThread::msleep(150);
     }
     if (doctor.isEmpty()) {
-        err << QStringLiteral("常驻进程没有应答，请直接运行 pindesk-claude 查看原因") << Qt::endl;
+        err << QStringLiteral("常驻进程没有应答，请直接运行 pindesk 查看原因") << Qt::endl;
         return 1;
     }
     if (!reload.delivered || reload.code != 0)
@@ -111,7 +113,7 @@ int runInstall(const pd::Command &command, const QString &cwd)
     out << QStringLiteral("快捷键：%1").arg(doctor.value(QStringLiteral("shortcuts")).toString()) << Qt::endl;
     if (doctor.value(QStringLiteral("shortcutsJustBound")).toBool())
         out << QStringLiteral("这是第一次注册：KDE 会打开一次快捷键设置页，可以在那里直接改键") << Qt::endl;
-    out << QStringLiteral("卸载：pindesk-claude uninstall") << Qt::endl;
+    out << QStringLiteral("卸载：pindesk uninstall") << Qt::endl;
     return code;
 }
 
@@ -196,7 +198,7 @@ int main(int argc, char **argv)
         return 0;
     }
     if (command.kind == pd::Command::Kind::Version) {
-        QTextStream(stdout) << "pindesk-claude " << PINDESK_VERSION << Qt::endl;
+        QTextStream(stdout) << "pindesk " << PINDESK_VERSION << "\nMIT License, Copyright (c) 2026 " << QStringLiteral("喻斌强") << Qt::endl;
         return 0;
     }
     setIdentity();
@@ -222,14 +224,14 @@ int main(int argc, char **argv)
         }
         const bool standalone = command.kind == pd::Command::Kind::Doctor || command.kind == pd::Command::Kind::ClearSession;
         if (!command.canStartMainProcess() && !standalone) {
-            QTextStream(stderr) << QStringLiteral("pindesk-claude 没有在运行") << Qt::endl;
+            QTextStream(stderr) << QStringLiteral("pindesk 没有在运行") << Qt::endl;
             return 3;
         }
     }
 
     QApplication app(argc, argv);
     QApplication::setQuitOnLastWindowClosed(false);
-    QGuiApplication::setDesktopFileName(QStringLiteral("io.github.pindesk_claude"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("io.github.pindesk"));
     QApplication::setApplicationDisplayName(QStringLiteral("PinDesk"));
 
     if (command.kind == pd::Command::Kind::Doctor || command.kind == pd::Command::Kind::ClearSession) {
@@ -253,7 +255,7 @@ int main(int argc, char **argv)
             }
             QThread::msleep(100);
         }
-        QTextStream(stderr) << QStringLiteral("另一个 pindesk-claude 正在启动，但没有应答") << Qt::endl;
+        QTextStream(stderr) << QStringLiteral("另一个 pindesk 正在启动，但没有应答") << Qt::endl;
         return 1;
     }
 

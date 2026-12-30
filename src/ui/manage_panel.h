@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // The management window: the entry point where there is no tray, the list of pins,
 // and the place where "paste" works on desktops that only give the clipboard to a focused window.
 #pragma once

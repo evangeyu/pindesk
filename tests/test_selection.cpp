@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // The selection overlay driven by synthetic input: what a drag on one screen
 // turns into, in pixels of that screen's own frame.
 #include "core/capture_types.h"

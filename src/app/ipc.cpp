@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 #include "app/ipc.h"
 
 #include <QDir>
@@ -50,19 +52,19 @@ QString runtimeDir()
 QString endpoint()
 {
 #ifdef Q_OS_WIN
-    return QStringLiteral("pindesk-claude-") + sessionKey();  // becomes \\.\pipe\pindesk-claude-...
+    return QStringLiteral("pindesk-") + sessionKey();  // becomes \\.\pipe\pindesk-...
 #else
-    return runtimeDir() + QStringLiteral("/pindesk-claude-") + sessionKey() + QStringLiteral(".sock");
+    return runtimeDir() + QStringLiteral("/pindesk-") + sessionKey() + QStringLiteral(".sock");
 #endif
 }
 
 QString lockFilePath()
 {
 #ifdef Q_OS_WIN
-    return QStandardPaths::writableLocation(QStandardPaths::TempLocation) + QStringLiteral("/pindesk-claude-")
+    return QStandardPaths::writableLocation(QStandardPaths::TempLocation) + QStringLiteral("/pindesk-")
         + sessionKey() + QStringLiteral(".lock");
 #else
-    return runtimeDir() + QStringLiteral("/pindesk-claude-") + sessionKey() + QStringLiteral(".lock");
+    return runtimeDir() + QStringLiteral("/pindesk-") + sessionKey() + QStringLiteral(".lock");
 #endif
 }
 

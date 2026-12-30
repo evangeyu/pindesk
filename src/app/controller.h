@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // The single main-process object: routes commands from the command line, the tray and
 // the management window, runs one capture round at a time, and owns the pin windows.
 #pragma once

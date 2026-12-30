@@ -1,12 +1,14 @@
+# SPDX-FileCopyrightText: 2026 喻斌强
+# SPDX-License-Identifier: MIT
 [Desktop Entry]
 Type=Application
-Name=PinDesk (Claude)
+Name=PinDesk
 GenericName=Screenshot pins
 GenericName[zh_CN]=截图贴图
 Comment=Capture a region and keep it on the desktop
 Comment[zh_CN]=截一块屏幕并贴在桌面上
-Exec=@CMAKE_INSTALL_FULL_BINDIR@/pindesk-claude
-Icon=pindesk-claude
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/pindesk
+Icon=pindesk
 Terminal=false
 Categories=Utility;Graphics;
 StartupNotify=false
@@ -16,24 +18,24 @@ Actions=Capture;CaptureCopy;Toggle;UndoClose;Manage;
 [Desktop Action Capture]
 Name=Capture and pin
 Name[zh_CN]=截图并贴图
-Exec=@CMAKE_INSTALL_FULL_BINDIR@/pindesk-claude capture
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/pindesk capture
 
 [Desktop Action CaptureCopy]
 Name=Capture to clipboard
 Name[zh_CN]=截图并复制
-Exec=@CMAKE_INSTALL_FULL_BINDIR@/pindesk-claude capture --copy-only
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/pindesk capture --copy-only
 
 [Desktop Action Toggle]
 Name=Show or hide all pins
 Name[zh_CN]=显示或隐藏全部贴图
-Exec=@CMAKE_INSTALL_FULL_BINDIR@/pindesk-claude toggle
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/pindesk toggle
 
 [Desktop Action UndoClose]
 Name=Reopen the last closed pin
 Name[zh_CN]=撤销关闭
-Exec=@CMAKE_INSTALL_FULL_BINDIR@/pindesk-claude undo-close
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/pindesk undo-close
 
 [Desktop Action Manage]
 Name=Manage pins
 Name[zh_CN]=管理贴图
-Exec=@CMAKE_INSTALL_FULL_BINDIR@/pindesk-claude manage
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/pindesk manage

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // Reads the screens. Every backend returns one frame per screen (or says why it cannot),
 // asynchronously, tagged with the request it belongs to.
 #pragma once

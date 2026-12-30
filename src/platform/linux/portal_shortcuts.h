@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // Global shortcuts through xdg-desktop-portal (KDE Plasma, GNOME 48+, Hyprland ...).
 // The desktop owns the bindings: it shows them in its own shortcut settings, keeps what
 // the user changed there, and tells this program when one is pressed.

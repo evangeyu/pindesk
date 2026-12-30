@@ -1,10 +1,10 @@
 # PinDesk
 
 截一块屏幕，原位贴在桌面上，一直置顶，直到你关掉它。
-C++20 + Qt 6 Widgets + CMake，
-Linux（KDE Plasma Wayland 为主）和 Windows 共用一套代码。
+C++20 + Qt 6 Widgets + CMake，Linux（KDE Plasma Wayland 为主）和 Windows 共用一套代码。
+可以和 SETUNA2 同时存在，互不读写配置和缓存。
 
-可执行文件叫 `pindesk-claude`，配置、会话、启动器条目都用自己的名字，可以和 SETUNA2 同时存在，互不读写。
+本项目由 Claude 制作，按 [MIT](LICENSE) 许可发布。设计时参考了六个开源截图项目，见[参考项目](#参考项目)。
 
 ## 多显示器是怎么处理的
 
@@ -15,10 +15,10 @@ Wayland 上的截图工具容易出现两个多显示器问题，这里的做法
 | 只能在主屏幕截图 | 只在"鼠标所在的屏幕"开一个选区窗口，而 Wayland 不告诉程序鼠标在哪，于是总是落到主屏 | **每块显示器各开一个选区窗口**，不需要知道鼠标在哪，在哪块屏上拖就截哪块 |
 | 两块屏的内容挤在一块屏上再截 | 系统只给一张整桌面的图时，把整张图缩小显示在一块屏上 | **每块屏只显示自己的画面，原位、不缩放**；整图按显示器切开后分别显示；切不出来就交给系统自带的选区，绝不显示缩小的整桌面 |
 
-取图按下面的顺序尝试，`pindesk-claude doctor` 会报告实际用的是哪一种：
+取图按下面的顺序尝试，`pindesk doctor` 会报告实际用的是哪一种：
 
 1. **KWin 逐屏原生取图**（KDE Wayland）：每块屏各取一张原始分辨率的图，混合缩放（比如 1.0 + 1.475）下每块屏都是真实像素。
-   需要先运行一次 `pindesk-claude install` 让 KWin 授权。
+   需要先运行一次 `pindesk install` 让 KWin 授权。
 2. **Portal 整图按屏切分**（其他 Wayland 桌面，或 KWin 尚未授权时）：系统返回一张整桌面图，按各显示器的位置切开。
    混合缩放时低缩放的那块屏是合成器放大过的画面，贴图尺寸正确但不是逐像素原图。
 3. **Qt 逐屏取图**（Windows、X11）：`QScreen::grabWindow` 每屏一张。
@@ -43,7 +43,7 @@ cmake --build --preset linux-release
 ctest --preset linux-release
 ```
 
-产物在 `build/linux-release/`：`pindesk-claude` 和 `libpindesk_layershell.so`（KDE 上让贴图置顶、可定位的可选模块，两者放在同一目录即可）。
+产物在 `build/linux-release/`：`pindesk` 和 `libpindesk_layershell.so`（KDE 上让贴图置顶、可定位的可选模块，两者放在同一目录即可）。
 没有 LayerShellQt 的系统用 `linux-plain-windows` 预设，或者直接构建——找不到就自动只用普通窗口。
 
 打 deb 包（在 `build/linux-release` 里）：
@@ -63,7 +63,7 @@ Windows：装好 Qt 6（MSVC 版）后 `cmake --preset windows-release`、`cmake
 一条命令装好：
 
 ```bash
-build/linux-release/pindesk-claude install
+build/linux-release/pindesk install
 ```
 
 它做四件事，做完会把结果和当前生效的按键打印出来：
@@ -81,11 +81,11 @@ build/linux-release/pindesk-claude install
 | Ctrl+Alt+V | 把剪贴板的图片贴出来 |
 | 没有默认按键 | 截图并复制（不贴图）、找回最近关闭的贴图、打开贴图管理窗口 |
 
-**改键**：系统设置 → 键盘 → 快捷键 → "PinDesk (Claude)"。第一次注册时 KDE 会自己打开这一页，
-可以当场改；以后每次启动沿用你在那里设的按键，不会再弹出。`pindesk-claude doctor` 会列出当前的按键。
+**改键**：系统设置 → 键盘 → 快捷键 → "PinDesk"。第一次注册时 KDE 会自己打开这一页，
+可以当场改；以后每次启动沿用你在那里设的按键，不会再弹出。`pindesk doctor` 会列出当前的按键。
 
 默认用 Ctrl+Alt+数字，是为了不占浏览器切换标签页的 Ctrl+1、Ctrl+2，也不和 SETUNA2 抢同一个键。
-想在第一次注册之前换默认键，在 `~/.config/pinscrap-claude/pindesk-claude.conf` 里写：
+想在第一次注册之前换默认键，在 `~/.config/pindesk/pindesk.conf` 里写：
 
 ```ini
 [shortcuts]
@@ -93,17 +93,17 @@ capture=Meta+Shift+A
 toggle=none
 ```
 
-`none` 表示不要默认键，`enabled=false` 表示完全不向桌面注册（那样仍可在系统设置里把快捷键绑到 `pindesk-claude capture` 等命令上）。
+`none` 表示不要默认键，`enabled=false` 表示完全不向桌面注册（那样仍可在系统设置里把快捷键绑到 `pindesk capture` 等命令上）。
 
 卸载：
 
 ```bash
-build/linux-release/pindesk-claude uninstall
+build/linux-release/pindesk uninstall
 ```
 
 退出常驻进程，删除启动器条目、自启动和 KDE 里保存的按键。加 `--purge` 连设置和保存的会话一起删。
 
-只想要其中一步时：`install-desktop` / `uninstall-desktop` 只管启动器条目，直接运行 `pindesk-claude` 只启动常驻进程
+只想要其中一步时：`install-desktop` / `uninstall-desktop` 只管启动器条目，直接运行 `pindesk` 只启动常驻进程
 （已有启动器条目时同样会注册快捷键）。
 
 ## 操作
@@ -139,14 +139,14 @@ build/linux-release/pindesk-claude uninstall
 
 退出码：0 成功，1 失败，2 用法错误，3 常驻进程没有运行，4 正在截图。
 
-"下次启动时恢复未关闭的贴图"默认关闭，在托盘"选项"里打开；数据在 `~/.local/share/pinscrap-claude/pindesk-claude/session/v1/`，
+"下次启动时恢复未关闭的贴图"默认关闭，在托盘"选项"里打开；数据在 `~/.local/share/pindesk/pindesk/session/v1/`，
 `clear-session` 只删这里的文件，不动你导出的图片。
 
 ## 贴图窗口的两种方式
 
 - **图层表面**（KDE Plasma Wayland，装了 LayerShellQt 时）：每张贴图是一个 layer-shell 表面，置顶、位置由程序决定，不需要任何 KWin 规则。
 - **普通窗口**（Windows、X11、其他 Wayland 桌面，或 `PINDESK_LAYER_SHELL=0`）：Windows 和 X11 上程序自己置顶和定位；
-  Wayland 上普通窗口不能自己定位也不能自己置顶，位置由桌面决定，置顶需要导入 `packaging/linux/PinDesk-Claude.kwinrule`
+  Wayland 上普通窗口不能自己定位也不能自己置顶，位置由桌面决定，置顶需要导入 `packaging/linux/PinDesk.kwinrule`
   （系统设置 → 窗口管理 → 窗口规则 → 导入）。
 
 ## 测试
@@ -198,3 +198,25 @@ python3 tests/desktop/run_nested.py --real-portal
 - 全局快捷键由桌面保管，本程序只在第一次注册时提出默认键。默认键如果已被别的程序占用，KDE 会让那一项空着，
   `doctor` 里显示为"还没有按键"，到系统设置里另选一个即可。
 - 没有启动器条目时不注册全局快捷键：桌面按启动器条目认程序，否则从终端启动时按键会被记到终端程序名下。
+
+## 参考项目
+
+动手之前读过下面六个项目的源码，对照它们的行为和做法。代码是重新写的，没有复制它们的源码、图标或文案。
+
+| 项目 | 是什么 | 许可证 | 这里参考了什么 |
+| --- | --- | --- | --- |
+| [SETUNA2](https://github.com/tylearymf/SETUNA2)（tylearymf 维护的高分屏版本） | Windows 截图贴图工具，C# | MIT，© 2019 tylearymf | 核心用法：框选松手就原位贴图；双击收起成点击处附近的一小块，再双击展开 |
+| [ScreenCapture](https://github.com/xland/ScreenCapture) | Windows 截图、标注、钉图工具，C++ | MIT，© 2020–2026 ThorVG Project（以其 LICENSE 文件为准） | 贴图以鼠标所在点为中心缩放 |
+| [ScreenRecorder](https://github.com/xland/ScreenRecorder) | Windows 录屏工具，C++ | MIT，© 2026 liulun | 选区里区分"点一下"和"拖动"，手抖不会误截 |
+| [LongCapture](https://github.com/xland/LongCapture) | Windows 长截图工具，C++ | MIT，© 2026 liulun | 在工作区内左右避让的摆放方式，用于"移到旁边"和避开已有贴图 |
+| [Flameshot](https://github.com/flameshot-org/flameshot) | 跨平台截图标注工具，C++ / Qt | GPL-3.0-or-later | 多显示器共用一次截图会话；贴图、复制、保存可以组合；单一常驻进程 |
+| [Shutter](https://github.com/shutter-project/shutter) | Linux 截图工具，Perl / GTK | GPL-3.0-or-later | Wayland 上经系统门户取图，无法确定目标时交给用户重新选，不猜 |
+
+这些项目里的标注、录屏、长截图和窗口重截，PinDesk 目前都没有实现。
+
+## 许可证
+
+PinDesk 按 [MIT 许可证](LICENSE)发布，© 2026 喻斌强。每个源码文件头有 SPDX 标记。
+
+运行时动态链接 Qt 6（LGPL-3.0）、LayerShellQt（LGPL-3.0-or-later，可选）和 libwayland-client（MIT），
+它们的说明和分发时的注意事项见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。

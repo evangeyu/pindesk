@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 #include "ui/pin_window.h"
 
 #include "platform/window_backend.h"

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 #include "app/controller.h"
 
 #include "core/geometry.h"
@@ -142,7 +144,7 @@ void Controller::start()
     setupHotkeys();
     restoreSession();
     for (const QString &note : std::as_const(m_startupNotes))
-        qInfo().noquote() << "pindesk-claude:" << note;
+        qInfo().noquote() << "pindesk:" << note;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -266,7 +268,7 @@ void Controller::beginSelection(const CaptureResult &result)
     }
     m_stage = Stage::Selecting;
     for (const QString &note : std::as_const(m_captureNotes))
-        qInfo().noquote() << "pindesk-claude:" << note;
+        qInfo().noquote() << "pindesk:" << note;
 }
 
 void Controller::onPicked(const ScreenFrame &frame, const QRect &px, bool copyOnly)
@@ -334,7 +336,7 @@ void Controller::endCapture(const QString &message, bool warning)
         notify(message, warning);
     if (m_kwinAuthorized == 0 && !m_toldAboutAuthorization && !platform::desktopEntryPath().isEmpty()) {
         m_toldAboutAuthorization = true;
-        notify(QStringLiteral("这次是从系统返回的整张桌面图里按显示器切出来的。运行一次 pindesk-claude install，"
+        notify(QStringLiteral("这次是从系统返回的整张桌面图里按显示器切出来的。运行一次 pindesk install，"
                               "KDE 就会允许逐屏按原始分辨率取图。"));
     }
     refreshPanelStatus();
@@ -717,7 +719,7 @@ void Controller::clearSession()
 
 void Controller::notify(const QString &text, bool warning)
 {
-    qInfo().noquote() << "pindesk-claude:" << text;
+    qInfo().noquote() << "pindesk:" << text;
     if (m_tray && m_tray->isVisible())
         m_tray->showMessage(QStringLiteral("PinDesk"), text, warning ? QSystemTrayIcon::Warning : QSystemTrayIcon::Information, 6000);
 }
@@ -813,10 +815,10 @@ void Controller::createTrayIcon(int attempt)
         m_tray->show();
     } else {
         // No tray here: the launcher and the management window remain the entry points.
-        const QString note = QStringLiteral("这个桌面没有托盘，用 pindesk-claude manage 打开管理窗口");
+        const QString note = QStringLiteral("这个桌面没有托盘，用 pindesk manage 打开管理窗口");
         m_startupNotes.append(note);
         if (attempt > 0)
-            qInfo().noquote() << "pindesk-claude:" << note;
+            qInfo().noquote() << "pindesk:" << note;
     }
 }
 
@@ -929,7 +931,7 @@ void Controller::setupHotkeys()
     connect(m_portalShortcuts, &PortalShortcuts::activated, this, &Controller::onShortcut);
     connect(m_portalShortcuts, &PortalShortcuts::changed, this, [this] {
         if (m_portalShortcuts->state() == PortalShortcuts::State::Unavailable)
-            qInfo().noquote() << "pindesk-claude:" << QStringLiteral("没有注册全局快捷键：%1").arg(m_portalShortcuts->reason());
+            qInfo().noquote() << "pindesk:" << QStringLiteral("没有注册全局快捷键：%1").arg(m_portalShortcuts->reason());
         refreshPanelStatus();
     });
     m_portalShortcuts->start(shortcutActions());
@@ -1072,7 +1074,7 @@ ipc::Reply Controller::execute(const Command &command, const QString &workingDir
 
     switch (command.kind) {
     case Command::Kind::Background:
-        reply.out = QStringLiteral("pindesk-claude 已在运行");
+        reply.out = QStringLiteral("pindesk 已在运行");
         break;
     case Command::Kind::Capture: {
         Mode mode = defaultMode();
@@ -1329,7 +1331,7 @@ QString Controller::doctorText() const
     const QJsonObject d = doctorJson();
     const platform::SessionInfo info = platform::sessionInfo();
     QStringList lines;
-    lines.append(QStringLiteral("pindesk-claude %1（Qt %2）").arg(d.value(QStringLiteral("version")).toString(), d.value(QStringLiteral("qt")).toString()));
+    lines.append(QStringLiteral("pindesk %1（Qt %2）").arg(d.value(QStringLiteral("version")).toString(), d.value(QStringLiteral("qt")).toString()));
     lines.append(QStringLiteral("桌面：%1 / %2，Qt 平台插件 %3")
                      .arg(d.value(QStringLiteral("desktop")).toString(), d.value(QStringLiteral("sessionType")).toString(),
                           d.value(QStringLiteral("platform")).toString()));
@@ -1354,7 +1356,7 @@ QString Controller::doctorText() const
     lines.append(QStringLiteral("上一次实际使用：%1").arg(m_lastBackend.isEmpty() ? QStringLiteral("尚未截图") : m_lastBackend));
     const QString authorized = d.value(QStringLiteral("kwinAuthorized")).toString();
     if (authorized == QLatin1String("no"))
-        lines.append(QStringLiteral("KWin 逐屏取图：未授权（运行一次 pindesk-claude install）"));
+        lines.append(QStringLiteral("KWin 逐屏取图：未授权（运行一次 pindesk install）"));
     else if (authorized == QLatin1String("yes"))
         lines.append(QStringLiteral("KWin 逐屏取图：已授权"));
     lines.append(QStringLiteral("贴图窗口：%1").arg(m_windowBackend->name()));
@@ -1365,7 +1367,7 @@ QString Controller::doctorText() const
     lines.append(QStringLiteral("快捷键：%1").arg(shortcutStatusText()));
     const QString entry = d.value(QStringLiteral("desktopEntry")).toString();
     if (!platform::desktopEntryPath().isEmpty()) {
-        lines.append(QStringLiteral("启动器条目：%1").arg(entry.isEmpty() ? QStringLiteral("没有（运行 pindesk-claude install）") : entry));
+        lines.append(QStringLiteral("启动器条目：%1").arg(entry.isEmpty() ? QStringLiteral("没有（运行 pindesk install）") : entry));
         lines.append(QStringLiteral("登录时自动启动：%1").arg(d.value(QStringLiteral("autostart")).toBool() ? QStringLiteral("是") : QStringLiteral("否")));
     }
     lines.append(QStringLiteral("恢复未关闭的贴图：%1（%2）")

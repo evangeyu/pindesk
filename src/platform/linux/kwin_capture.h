@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // KDE Plasma (Wayland): org.kde.KWin.ScreenShot2.CaptureScreen, once per screen.
 // Each screen arrives at its own native resolution, so screens with different
 // scale factors are never squeezed into one image.

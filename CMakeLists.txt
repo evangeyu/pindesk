@@ -1,5 +1,7 @@
+# SPDX-FileCopyrightText: 2026 喻斌强
+# SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.22)
-project(PinDeskClaude VERSION 0.1.0 LANGUAGES CXX)
+project(PinDesk VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -47,7 +49,7 @@ if(WIN32)
 endif()
 
 # --- the program ------------------------------------------------------------------------
-add_executable(pindesk-claude WIN32
+add_executable(pindesk WIN32
   src/app/main.cpp
   src/app/cli.cpp
   src/app/ipc.cpp
@@ -57,25 +59,28 @@ add_executable(pindesk-claude WIN32
   src/platform/qt/qt_screen_capture.cpp
   resources/resources.qrc
 )
-target_link_libraries(pindesk-claude PRIVATE pd_ui Qt6::Network)
-target_compile_definitions(pindesk-claude PRIVATE PINDESK_VERSION="${PROJECT_VERSION}")
-install(TARGETS pindesk-claude RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+target_link_libraries(pindesk PRIVATE pd_ui Qt6::Network)
+target_compile_definitions(pindesk PRIVATE PINDESK_VERSION="${PROJECT_VERSION}")
+install(TARGETS pindesk RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 if(WIN32)
-  target_sources(pindesk-claude PRIVATE src/platform/windows/win_hotkeys.cpp)
-  qt_generate_deploy_app_script(TARGET pindesk-claude OUTPUT_SCRIPT deploy_script NO_UNSUPPORTED_PLATFORM_ERROR)
+  target_sources(pindesk PRIVATE src/platform/windows/win_hotkeys.cpp)
+  qt_generate_deploy_app_script(TARGET pindesk OUTPUT_SCRIPT deploy_script NO_UNSUPPORTED_PLATFORM_ERROR)
   install(SCRIPT ${deploy_script})
   if(MSVC)
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ${CMAKE_INSTALL_BINDIR})
     include(InstallRequiredSystemLibraries)
   endif()
+  # The installer carries Qt's DLLs, so Qt's licence texts go with them.
+  install(FILES LICENSE THIRD-PARTY-NOTICES.md packaging/windows/licenses/LGPL-3.0.txt packaging/windows/licenses/GPL-3.0.txt
+          DESTINATION licenses)
   set(CPACK_GENERATOR NSIS)
-  set(CPACK_NSIS_DISPLAY_NAME "PinDesk (Claude)")
-  set(CPACK_PACKAGE_EXECUTABLES pindesk-claude "PinDesk (Claude)")
+  set(CPACK_NSIS_DISPLAY_NAME "PinDesk")
+  set(CPACK_PACKAGE_EXECUTABLES pindesk "PinDesk")
   set(CPACK_NSIS_MODIFY_PATH OFF)
 elseif(UNIX AND NOT APPLE)
   find_package(Qt6 6.5 REQUIRED COMPONENTS DBus)
-  target_sources(pindesk-claude PRIVATE
+  target_sources(pindesk PRIVATE
     src/platform/linux/kwin_capture.cpp
     src/platform/linux/portal_bus.cpp
     src/platform/linux/portal_capture.cpp
@@ -83,14 +88,14 @@ elseif(UNIX AND NOT APPLE)
     src/platform/linux/layer_shell_backend.cpp
     src/platform/linux/desktop_entry.cpp
   )
-  target_link_libraries(pindesk-claude PRIVATE Qt6::DBus)
+  target_link_libraries(pindesk PRIVATE Qt6::DBus)
 
   # One function of libwayland-client (wl_display_roundtrip) is used to know that the
   # compositor has processed what was sent. Only the runtime library is needed.
   find_library(PINDESK_WAYLAND_CLIENT NAMES wayland-client libwayland-client.so.0)
   if(PINDESK_WAYLAND_CLIENT)
-    target_compile_definitions(pindesk-claude PRIVATE PINDESK_HAVE_WAYLAND_CLIENT)
-    target_link_libraries(pindesk-claude PRIVATE ${PINDESK_WAYLAND_CLIENT})
+    target_compile_definitions(pindesk PRIVATE PINDESK_HAVE_WAYLAND_CLIENT)
+    target_link_libraries(pindesk PRIVATE ${PINDESK_WAYLAND_CLIENT})
   else()
     message(WARNING "libwayland-client not found: captures on Wayland cannot wait for the compositor.")
   endif()
@@ -98,8 +103,8 @@ elseif(UNIX AND NOT APPLE)
   # Optional module: per-pin layer surfaces on KDE Plasma. The program itself does not
   # link LayerShellQt and falls back to ordinary windows when the module cannot be loaded.
   option(PINDESK_LAYER_SHELL "Build the LayerShellQt module (pins stay on top on KDE Wayland)" ON)
-  set(PINDESK_MODULE_DIR ${CMAKE_INSTALL_FULL_LIBDIR}/pindesk-claude)
-  target_compile_definitions(pindesk-claude PRIVATE
+  set(PINDESK_MODULE_DIR ${CMAKE_INSTALL_FULL_LIBDIR}/pindesk)
+  target_compile_definitions(pindesk PRIVATE
     PINDESK_MODULE_NAME="libpindesk_layershell.so"
     PINDESK_MODULE_INSTALL_DIR="${PINDESK_MODULE_DIR}")
   if(PINDESK_LAYER_SHELL)
@@ -109,22 +114,23 @@ elseif(UNIX AND NOT APPLE)
       target_include_directories(pindesk_layershell PRIVATE src)
       target_link_libraries(pindesk_layershell PRIVATE Qt6::Gui LayerShellQt::Interface)
       set_target_properties(pindesk_layershell PROPERTIES AUTOMOC OFF)
-      add_dependencies(pindesk-claude pindesk_layershell)
-      install(TARGETS pindesk_layershell LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/pindesk-claude)
+      add_dependencies(pindesk pindesk_layershell)
+      install(TARGETS pindesk_layershell LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/pindesk)
     else()
       message(WARNING "LayerShellQt not found: building with ordinary windows only.")
     endif()
   endif()
 
-  configure_file(packaging/linux/io.github.pindesk_claude.desktop.in
-                 ${CMAKE_CURRENT_BINARY_DIR}/io.github.pindesk_claude.desktop @ONLY)
-  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/io.github.pindesk_claude.desktop
+  configure_file(packaging/linux/io.github.pindesk.desktop.in
+                 ${CMAKE_CURRENT_BINARY_DIR}/io.github.pindesk.desktop @ONLY)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/io.github.pindesk.desktop
           DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-  install(FILES resources/pindesk-claude.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
-  install(FILES packaging/linux/PinDesk-Claude.kwinrule DESTINATION ${CMAKE_INSTALL_DATADIR}/pindesk-claude)
+  install(FILES resources/pindesk.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+  install(FILES packaging/linux/PinDesk.kwinrule DESTINATION ${CMAKE_INSTALL_DATADIR}/pindesk)
+  install(FILES packaging/linux/copyright THIRD-PARTY-NOTICES.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/pindesk)
 
   set(CPACK_GENERATOR DEB)
-  set(CPACK_DEBIAN_PACKAGE_MAINTAINER "PinDesk (Claude build)")
+  set(CPACK_DEBIAN_PACKAGE_MAINTAINER "喻斌强")
   set(CPACK_DEBIAN_PACKAGE_SECTION graphics)
   set(CPACK_DEBIAN_PACKAGE_DEPENDS
       "libqt6core6t64 (>= 6.5), libqt6gui6 (>= 6.5), libqt6widgets6 (>= 6.5), libqt6dbus6 (>= 6.5), libqt6network6 (>= 6.5), qt6-qpa-plugins, libwayland-client0, libstdc++6, libc6")
@@ -133,8 +139,10 @@ elseif(UNIX AND NOT APPLE)
   set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
 endif()
 
-set(CPACK_PACKAGE_NAME "pindesk-claude")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "PinDesk (Claude build) - capture a region and keep it on the desktop")
+set(CPACK_PACKAGE_NAME "pindesk")
+set(CPACK_PACKAGE_VENDOR "PinDesk")
+set(CPACK_RESOURCE_FILE_LICENSE ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE)
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "PinDesk - capture a region and keep it on the desktop")
 include(CPack)
 
 # --- tests ------------------------------------------------------------------------------

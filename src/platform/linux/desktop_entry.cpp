@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // Launcher entry for the running executable, written into the user's own folders.
 #include "platform/platform.h"
 
@@ -22,7 +24,7 @@ namespace {
 QString iconPath()
 {
     return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-        + QStringLiteral("/icons/hicolor/scalable/apps/pindesk-claude.svg");
+        + QStringLiteral("/icons/hicolor/scalable/apps/pindesk.svg");
 }
 
 QString quoted(const QString &path)
@@ -73,16 +75,16 @@ bool installDesktopEntry(QString *message)
     }
 
     QFile::remove(iconPath());
-    QFile::copy(QStringLiteral(":/pindesk/pindesk-claude.svg"), iconPath());
+    QFile::copy(QStringLiteral(":/pindesk/pindesk.svg"), iconPath());
     QFile::setPermissions(iconPath(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadGroup | QFileDevice::ReadOther);
 
     // KWin grants org.kde.KWin.ScreenShot2 to the program whose executable is the first
     // word of Exec in an entry that asks for it with X-KDE-DBUS-Restricted-Interfaces.
     QString text;
-    text += QStringLiteral("[Desktop Entry]\nType=Application\nName=PinDesk (Claude)\n");
+    text += QStringLiteral("[Desktop Entry]\nType=Application\nName=PinDesk\n");
     text += QStringLiteral("GenericName=Screenshot pins\nGenericName[zh_CN]=截图贴图\n");
     text += QStringLiteral("Comment=Capture a region and keep it on the desktop\nComment[zh_CN]=截一块屏幕并贴在桌面上\n");
-    text += QStringLiteral("Exec=%1\nIcon=pindesk-claude\nTerminal=false\nCategories=Utility;Graphics;\n").arg(exec);
+    text += QStringLiteral("Exec=%1\nIcon=pindesk\nTerminal=false\nCategories=Utility;Graphics;\n").arg(exec);
     text += QStringLiteral("StartupNotify=false\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\n");
     text += QStringLiteral("Actions=Capture;CaptureCopy;Toggle;UndoClose;Manage;\n\n");
     const struct {
@@ -161,9 +163,9 @@ bool setAutostart(bool on, QString *message)
 
     const QString exe = QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath();
     QString text;
-    text += QStringLiteral("[Desktop Entry]\nType=Application\nName=PinDesk (Claude)\n");
+    text += QStringLiteral("[Desktop Entry]\nType=Application\nName=PinDesk\n");
     text += QStringLiteral("Comment=Capture a region and keep it on the desktop\nComment[zh_CN]=截一块屏幕并贴在桌面上\n");
-    text += QStringLiteral("Exec=%1 background\nIcon=pindesk-claude\nTerminal=false\nStartupNotify=false\n").arg(quoted(exe));
+    text += QStringLiteral("Exec=%1 background\nIcon=pindesk\nTerminal=false\nStartupNotify=false\n").arg(quoted(exe));
     QSaveFile file(path);
     if (!QDir().mkpath(QFileInfo(path).absolutePath()) || !file.open(QIODevice::WriteOnly) || file.write(text.toUtf8()) < 0
         || !file.commit()) {
@@ -194,7 +196,7 @@ bool forgetDesktopShortcuts(QString *message)
     bool hadAny = false;
     bool allGone = true;
     // The second name is what KDE uses when it could not tell which application asked.
-    for (const QString &component : {desktopId(), QStringLiteral("token_pindesk_claude")}) {
+    for (const QString &component : {desktopId(), QStringLiteral("token_pindesk")}) {
         bool gone = false;
         // The portal releases the actions a moment after the program has left the bus.
         for (int attempt = 0; attempt < 20 && !gone; ++attempt) {

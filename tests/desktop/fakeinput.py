@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 喻斌强
+# SPDX-License-Identifier: MIT
 """Synthetic pointer and keyboard input for a KWin test session.
 
 A minimal Wayland client written against the wire format: it binds KWin's

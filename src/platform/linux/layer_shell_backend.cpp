@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 #include "platform/linux/layer_shell_backend.h"
 
 #include <QCoreApplication>
@@ -22,7 +24,7 @@ std::unique_ptr<LayerShellWindowBackend> LayerShellWindowBackend::tryCreate(QStr
     const QString module = QStringLiteral(PINDESK_MODULE_NAME);
     QStringList candidates{
         appDir + QLatin1Char('/') + module,                                  // build tree
-        appDir + QStringLiteral("/../lib/pindesk-claude/") + module,         // relocatable install
+        appDir + QStringLiteral("/../lib/pindesk/") + module,         // relocatable install
     };
     const QString installDir = QStringLiteral(PINDESK_MODULE_INSTALL_DIR);
     if (!installDir.isEmpty())

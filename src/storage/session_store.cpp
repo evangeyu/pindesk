@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 #include "storage/session_store.h"
 
 #include <QDir>
@@ -213,7 +215,7 @@ void SessionStore::writeNow(const Snapshot &snapshot, quint64 generation)
     }
     QJsonObject root;
     root.insert(QStringLiteral("version"), kVersion);
-    root.insert(QStringLiteral("app"), QStringLiteral("pindesk-claude"));
+    root.insert(QStringLiteral("app"), QStringLiteral("pindesk"));
     root.insert(QStringLiteral("pins"), pins);
     root.insert(QStringLiteral("hidden"), hidden);
 

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 #include "platform/linux/portal_shortcuts.h"
 
 #include "platform/linux/portal_bus.h"
@@ -45,7 +47,7 @@ namespace {
 
 const QString kInterface = QStringLiteral("org.freedesktop.portal.GlobalShortcuts");
 // Stable, so that a desktop which cannot tell who we are still files the bindings in one place.
-const QString kSessionToken = QStringLiteral("pindesk_claude");
+const QString kSessionToken = QStringLiteral("pindesk");
 // A held key repeats. Without a release in between, activations closer together than
 // this belong to the same press.
 constexpr qint64 kRepeatGapMs = 1500;
@@ -130,7 +132,7 @@ void PortalShortcuts::begin()
             }
             break;
         default:
-            fail(QStringLiteral("桌面不认识本程序（%1）。运行 pindesk-claude install 安装启动器条目后即可")
+            fail(QStringLiteral("桌面不认识本程序（%1）。运行 pindesk install 安装启动器条目后即可")
                      .arg(detail.isEmpty() ? QStringLiteral("没有启动器条目") : detail));
             break;
         }

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 #include "app/cli.h"
 
 namespace pd {
@@ -25,7 +27,7 @@ bool Command::isLocal() const
 QString helpText()
 {
     return QStringLiteral(
-        "用法：pindesk-claude [命令] [选项]\n"
+        "用法：pindesk [命令] [选项]\n"
         "\n"
         "  （不带命令）、background   启动常驻进程（托盘 / 管理窗口）\n"
         "  capture                    框选屏幕并贴在桌面上（每块显示器各自框选）\n"

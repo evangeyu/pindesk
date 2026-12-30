@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 喻斌强
+# SPDX-License-Identifier: MIT
 """Stand-in for xdg-desktop-portal, for the nested test session only.
 
 It has to own the bus name before anything starts the real portal, so run_nested.py starts it

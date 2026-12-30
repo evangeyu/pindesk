@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // Cuts one whole-desktop image into per-screen pieces.
 // Used when the system can only return a single image (xdg-desktop-portal Screenshot).
 #pragma once

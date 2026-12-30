@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // One pin = one small borderless window. The window only views a PinState;
 // moving, zooming, collapsing and transparency never change the image itself.
 #pragma once

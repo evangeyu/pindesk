@@ -1,5 +1,5 @@
 <RCC>
   <qresource prefix="/pindesk">
-    <file>pindesk-claude.svg</file>
+    <file>pindesk.svg</file>
   </qresource>
 </RCC>

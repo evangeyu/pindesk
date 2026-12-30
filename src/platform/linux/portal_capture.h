@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // Wayland in general: xdg-desktop-portal Screenshot. The portal returns ONE image
 // for the whole desktop; it is cut into one frame per screen before anything is shown.
 #pragma once

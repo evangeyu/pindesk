@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // Windows and X11: grab each screen on its own with QScreen::grabWindow(0).
 #pragma once
 

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 喻斌强
+// SPDX-License-Identifier: MIT
 // The set of pins, independent of any window. Views come and go (screen removed,
 // window backend changed); the entries here stay until the user closes them.
 #pragma once
