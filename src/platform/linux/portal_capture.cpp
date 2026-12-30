@@ -32,7 +32,8 @@ const QString kRequest = QStringLiteral("org.freedesktop.portal.Request");
 
 // Whether the file named in the portal's reply is one it made for this request: a regular
 // file of this user (no link to something else), created after the request was sent. When
-// in doubt the answer is no; the file then simply stays where the portal put it.
+// in doubt the answer is no, e.g. where the file system stores whole seconds only; the file then
+// stays where the portal put it, and the user is told.
 bool madeForRequest(const QString &path, qint64 askedMs)
 {
     struct stat st;
@@ -40,10 +41,7 @@ bool madeForRequest(const QString &path, qint64 askedMs)
         return false;
     const QFileInfo info(path);
     const QDateTime born = info.birthTime();
-    const qint64 bornMs = (born.isValid() ? born : info.lastModified()).toMSecsSinceEpoch();
-    if (bornMs % 1000 == 0)
-        askedMs -= askedMs % 1000;  // a file system that stores whole seconds only
-    return bornMs >= askedMs;
+    return (born.isValid() ? born : info.lastModified()).toMSecsSinceEpoch() >= askedMs;
 }
 
 // The clock files are stamped with. It moves in steps of a few milliseconds, so the precise one
@@ -90,6 +88,7 @@ void PortalScreenCapture::begin(quint64 requestId)
     cancel();
     m_requestId = requestId;
     m_notes.clear();
+    m_leftBehind.clear();
     request(false);
 }
 
@@ -154,8 +153,9 @@ void PortalScreenCapture::cancel()
     m_active = false;
 }
 
-void PortalScreenCapture::finish(const CaptureResult &result)
+void PortalScreenCapture::finish(CaptureResult result)
 {
+    result.leftBehind = m_leftBehind.join(QStringLiteral("；"));
     m_timeout.stop();
     unsubscribe();
     m_active = false;
@@ -205,8 +205,13 @@ void PortalScreenCapture::onResponse(uint response, const QVariantMap &results)
     }
     // KDE's portal leaves its picture of the whole desktop in the Pictures folder. It is
     // removed once its content is safely in memory, and only when it was made for this request.
-    if (m_removeFile && madeForRequest(path, m_startedMs))
-        QFile::remove(path);
+    if (m_removeFile) {
+        QFile file(path);
+        if (!madeForRequest(path, m_startedMs))
+            m_leftBehind.append(QStringLiteral("系统截图返回的图片 %1 不能确认是这次产生的，没有删除").arg(path));
+        else if (!file.remove())
+            m_leftBehind.append(QStringLiteral("系统截图留下的桌面图片没能删除：%1（%2）").arg(path, file.errorString()));
+    }
     handleImage(image);
 }
 

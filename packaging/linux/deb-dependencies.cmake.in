@@ -1,0 +1,31 @@
+# Run by cpack: the package asks for exactly what the built files need, in the versions their
+# symbols come from. Libraries that are only loaded at run time are added by hand.
+if(CPACK_GENERATOR STREQUAL "DEB")
+  function(pd_needed out)
+    set(work "@CMAKE_CURRENT_BINARY_DIR@/deb-dependencies")
+    file(WRITE "${work}/debian/control" "Source: pindesk\n\nPackage: pindesk\nArchitecture: any\n")
+    execute_process(COMMAND dpkg-shlibdeps -O ${ARGN} WORKING_DIRECTORY "${work}"
+                    RESULT_VARIABLE code OUTPUT_VARIABLE answer ERROR_VARIABLE problem)
+    if(NOT code EQUAL 0 OR NOT answer MATCHES "shlibs:Depends=([^\n]+)")
+      message(FATAL_ERROR "dpkg-shlibdeps (package dpkg-dev) could not tell what ${ARGN} needs: ${code}\n${problem}")
+    endif()
+    set(${out} "${CMAKE_MATCH_1}" PARENT_SCOPE)
+  endfunction()
+
+  pd_needed(needed "$<TARGET_FILE:pindesk>")
+  set(CPACK_DEBIAN_PACKAGE_DEPENDS "${needed}, qt6-qpa-plugins")
+
+  # The module is optional at run time, and so is what only it needs.
+  set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qt6-wayland, xdg-desktop-portal")
+  set(module "@PINDESK_MODULE_FILE@")
+  if(module)
+    pd_needed(extra "${module}")
+    string(REPLACE ", " ";" extra "${extra}")
+    foreach(package IN LISTS extra)
+      string(REGEX REPLACE " .*" "" name "${package}")
+      if(NOT needed MATCHES "(^|, )${name}( |,|$)")
+        string(APPEND CPACK_DEBIAN_PACKAGE_RECOMMENDS ", ${package}")
+      endif()
+    endforeach()
+  endif()
+endif()

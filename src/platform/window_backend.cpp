@@ -71,6 +71,13 @@ void PlainWindowBackend::movePin(QWidget *pin, QScreen *screen, const QPoint &po
 #endif
 }
 
+bool PlainWindowBackend::preparePanel(QWidget *panel, QScreen *, const QPoint &)
+{
+    // On Wayland the shipped KWin rule does this, for the pins and for this window.
+    panel->setWindowFlag(Qt::WindowStaysOnTopHint, !m_wayland);
+    return false;
+}
+
 void PlainWindowBackend::prepareOverlay(QWidget *overlay, QScreen *screen)
 {
     Qt::WindowFlags flags = Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint;

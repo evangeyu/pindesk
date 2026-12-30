@@ -13,6 +13,7 @@ Screenshot: it answers like the system would, with images taken from the nested 
              a 300 x 200 region, as if the user had selected it in the system's own UI
   old        like workspace, but the reply names a picture that was there before the request
   link       like workspace, but the reply names a symbolic link to such a picture
+  locked     like workspace, but the folder of the new picture does not let anybody remove it
   garbage    a fresh file that is not an image
 
 Host registry and GlobalShortcuts: modelled on xdg-desktop-portal 1.20 with the KDE backend.
@@ -244,6 +245,8 @@ class Portal(dbus.service.Object):
                 else:
                     with open(name, "wb") as f:
                         f.write(b"not an image" if mode == "garbage" else shot.png())
+                if mode == "locked":
+                    os.chmod(folder, 0o500)
                 LOG.write("answer %dx%d %s\n" % (shot.width, shot.height, name))
                 request.Response(dbus.UInt32(0), dbus.Dictionary({"uri": "file://" + name}, signature="sv"))
             except Exception as error:  # pragma: no cover - reported to the test log

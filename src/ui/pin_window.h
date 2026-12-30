@@ -6,6 +6,7 @@
 
 #include "core/geometry.h"
 #include "core/pin_manager.h"
+#include "ui/ghost_drag.h"
 
 #include <QList>
 #include <QPointer>
@@ -40,10 +41,10 @@ public:
     bool isShownToUser() const { return m_wanted && !m_concealed && isVisible(); }
     void flash();
     void closeMenu();
-    // A pin dropped on another screen gets a new view there. The ghosts of the drag pass from
-    // the old view to the new one, which removes them when it is on screen itself.
-    QList<QPointer<QWidget>> takeGhosts();
-    void takeOverFrom(const QList<QPointer<QWidget>> &ghosts);
+    // A pin dropped on another screen gets a new view there. The ghost of the drag passes from
+    // the old view to the new one, which removes it when it is on screen itself.
+    GhostList takeGhosts();
+    void takeOverFrom(const GhostList &ghosts);
 
 signals:
     void closeRequested(const QUuid &id);
@@ -72,8 +73,7 @@ private:
     const PinState *state() const { return m_pins ? m_pins->find(m_id) : nullptr; }
     QRect screenBounds() const;      // the pin's screen, in pin coordinates (origin 0,0)
     void dragTo(QMouseEvent *event);
-    void updateDropPlace();          // m_dropScreen / m_dropPos from the latest pointer position
-    void updateGhost();
+    GhostDrag::Paint ghostPicture();
     void finishDrag(bool atOnce);
     void endHandover();
     void toggleCompact(const QPointF &local);
@@ -109,21 +109,9 @@ private:
     bool m_suppressRelease = false;  // the release that ends a double click
     QPointF m_grab;                  // press position inside the window
 
-    // Dragging a layer surface. This window stays where it was pressed and goes on receiving the
-    // pointer, so every position is relative to a place that does not change; a ghost window
-    // that takes no input shows the picture under the pointer until the button is released.
-    bool m_ghostDrag = false;
-    bool m_ghostScheduled = false;
-    bool m_ghostPainted = false;     // the ghost is on screen: this window paints nothing meanwhile
-    QPointF m_dragOrigin;            // desktop position of this window while it is dragged
-    QPointF m_dragPointer;           // latest pointer position on the desktop
-    QPointer<QScreen> m_dropScreen;
-    QPoint m_dropPos;
-    QPointer<QWidget> m_ghost;
-    QPointer<QScreen> m_ghostScreen;
-    QPoint m_ghostPos;
-    QList<QPointer<QWidget>> m_oldGhosts;  // on screens the pointer has left; go once the new one shows
-    QList<QPointer<QWidget>> m_handover;   // of the view this one replaces
+    GhostDrag m_drag;                // of a layer surface
+    GhostList m_forNextView;
+    GhostList m_handover;            // of the view this one replaces
 
     bool m_posCorrection = false;
     QPointF m_lastReported;          // pointer position of the latest pointer event, as Qt gave it

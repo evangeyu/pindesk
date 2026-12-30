@@ -24,6 +24,9 @@ struct SessionInfo {
 };
 SessionInfo sessionInfo();
 
+// The screen the user is working on, by name, where the desktop tells (KWin). Empty otherwise.
+QString activeScreenName();
+
 // Installs the display round trip used before reading the screen. Call once at start.
 void installDisplaySync();
 

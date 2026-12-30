@@ -459,6 +459,7 @@ private slots:
         first.insert(QStringLiteral("compact"), QStringLiteral("yes"));
         first.insert(QStringLiteral("x"), QJsonArray{1});
         first.insert(QStringLiteral("baseWidth"), -5);
+        first.insert(QStringLiteral("baseHeight"), 0);  // nothing that could be shown
         first.remove(QStringLiteral("anchorX"));  // only missing: nothing to report
         pins.replace(0, first);
         root.insert(QStringLiteral("pins"), pins);
@@ -474,9 +475,47 @@ private slots:
         QCOMPARE(s.baseSize, QSizeF(40, 30));
         QCOMPARE(s.opacity, 0.5);  // the good ones stay
         QCOMPARE(loaded.warnings.size(), 1);
-        for (const char *name : {"zoom", "compact", "x", "baseWidth"})
+        for (const char *name : {"zoom", "compact", "x", "baseWidth", "baseHeight"})
             QVERIFY2(loaded.warnings.first().contains(QLatin1String(name)), qPrintable(loaded.warnings.first()));
         QVERIFY(!loaded.warnings.first().contains(QLatin1String("anchorX")));
+    }
+
+    void clearLeavesFilesWithSimilarNames()
+    {
+        QTemporaryDir dir;
+        const PinState a = pin(Qt::red);
+        savedSession(dir, {a});
+        const QString stem = imageOf(dir, a).chopped(4);
+        QStringList others;
+        for (const char *ending : {"-copy.png", " (1).png", ".backup.png", ".jpg", ".PNG"})
+            others.append(stem + QLatin1String(ending));
+        const QFileInfo own(imageOf(dir, a));
+        others.append(own.path() + QLatin1Char('/') + own.completeBaseName().toUpper().prepend(QLatin1Char('X')) + QStringLiteral(".png"));
+        others.append(own.path() + QStringLiteral("/{") + own.completeBaseName() + QStringLiteral("}.png"));
+        for (const QString &other : std::as_const(others))
+            QVERIFY(QFile::copy(imageOf(dir, a), other));
+        SessionStore store(dir.path());
+        QVERIFY(store.lock());
+        QCOMPARE(store.clear(), SessionStore::Cleared::All);
+        QVERIFY(!QFile::exists(imageOf(dir, a)));
+        for (const QString &other : std::as_const(others))
+            QVERIFY2(QFile::exists(other), qPrintable(other));
+    }
+
+    void savedPinsFollowsTheIndex()
+    {
+        QTemporaryDir dir;
+        const PinState a = pin(Qt::red), b = pin(Qt::green);
+        savedSession(dir, {a, b});
+        SessionStore store(dir.path());
+        store.load();
+        QCOMPARE(store.savedPins(), 2);
+        store.save({{a}, {}});
+        store.flush();
+        QCOMPARE(store.savedPins(), 1);
+        store.save({});
+        store.flush();
+        QCOMPARE(store.savedPins(), 0);
     }
 
     void clearRemovesOnlyTheSession()

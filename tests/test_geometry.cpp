@@ -141,6 +141,44 @@ private slots:
         QCOMPARE(choosePlacement(desired, tight, {desired}, false), QPoint(520, 420));
     }
 
+    void theManageWindowMakesRoom_data()
+    {
+        QTest::addColumn<QRect>("window");
+        QTest::addColumn<QRect>("pin");
+        QTest::addColumn<QPoint>("expected");
+        const QRect window(700, 300, 560, 450);
+        QTest::newRow("apart") << window << QRect(100, 100, 300, 200) << window.topLeft();
+        QTest::newRow("hides less than half") << window << QRect(500, 400, 300, 200) << window.topLeft();
+        QTest::newRow("the pin is much larger") << window << QRect(0, 0, 1920, 1080) << window.topLeft();
+        QTest::newRow("hides it, right is nearest") << window << QRect(750, 400, 300, 200) << QPoint(1058, 300);
+        QTest::newRow("hides it, left is nearest") << window << QRect(950, 400, 300, 200) << QPoint(382, 300);
+        QTest::newRow("hides it, above is nearest") << QRect(700, 500, 560, 450) << QRect(720, 780, 520, 150) << QPoint(700, 322);
+        QTest::newRow("in a corner, below is nearest") << QRect(0, 0, 560, 450) << QRect(0, 0, 300, 200) << QPoint(0, 208);
+    }
+
+    void theManageWindowMakesRoom()
+    {
+        QFETCH(QRect, window);
+        QFETCH(QRect, pin);
+        QFETCH(QPoint, expected);
+        const QRect area(0, 0, 1920, 1040);
+        const QPoint to = makeRoom(window, area, pin);
+        QCOMPARE(to, expected);
+        QVERIFY(area.contains(QRect(to, window.size())));
+        QCOMPARE(makeRoom(QRect(to, window.size()), area, pin), to);  // once is enough
+    }
+
+    void theManageWindowWithoutRoom()
+    {
+        // No free place beside the pin: the one that hides least, never outside the area.
+        const QRect area(0, 0, 1000, 700), window(200, 100, 560, 450), pin(200, 100, 600, 500);
+        const QRect to(makeRoom(window, area, pin), window.size());
+        QVERIFY(area.contains(to));
+        const auto hidden = [&pin](const QRect &w) { const QRect r = w.intersected(pin); return r.width() * r.height(); };
+        QVERIFY(hidden(to) < hidden(window));
+        QCOMPARE(makeRoom(window, QRect(), pin), window.topLeft());
+    }
+
     void carryOverKeepsAPinReachable()
     {
         const QSize pin(240, 160);

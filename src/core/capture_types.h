@@ -34,6 +34,7 @@ struct CaptureResult {
     QString backend;           // human readable name of the backend that produced this
     QString error;
     QStringList notes;         // non-fatal remarks, e.g. a screen that could not be read
+    QString leftBehind;        // a picture of the desktop that is still on the disk, and why
     bool notAuthorized = false;
 };
 

@@ -80,4 +80,34 @@ QPoint choosePlacement(const QRect &desired, const QRect &area, const QList<QRec
     return shifted;
 }
 
+QPoint makeRoom(const QRect &window, const QRect &area, const QRect &pin)
+{
+    const qint64 now = areaOf(window.intersected(pin));
+    if (now * 2 < areaOf(pin) || area.isEmpty())
+        return window.topLeft();
+
+    constexpr int gap = 8;
+    const QPoint candidates[] = {
+        QPoint(pin.left() - gap - window.width(), window.top()),
+        QPoint(pin.left() + pin.width() + gap, window.top()),
+        QPoint(window.left(), pin.top() - gap - window.height()),
+        QPoint(window.left(), pin.top() + pin.height() + gap),
+    };
+    QPoint best = window.topLeft();
+    qint64 bestHidden = now;
+    int bestDistance = 0;
+    for (const QPoint &c : candidates) {
+        const QPoint to(std::clamp(c.x(), area.left(), std::max(area.left(), area.left() + area.width() - window.width())),
+                        std::clamp(c.y(), area.top(), std::max(area.top(), area.top() + area.height() - window.height())));
+        const qint64 hidden = areaOf(QRect(to, window.size()).intersected(pin));
+        const int distance = (to - window.topLeft()).manhattanLength();
+        if (hidden < bestHidden || (hidden == bestHidden && hidden < now && distance < bestDistance)) {
+            best = to;
+            bestHidden = hidden;
+            bestDistance = distance;
+        }
+    }
+    return best;
+}
+
 }  // namespace pd

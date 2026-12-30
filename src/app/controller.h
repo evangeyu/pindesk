@@ -13,12 +13,10 @@
 #include "platform/window_backend.h"
 #include "storage/session_store.h"
 
-#include <QDeadlineTimer>
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <QPointer>
-#include <QSet>
 #include <QSettings>
 #include <QTimer>
 
@@ -115,19 +113,19 @@ private:
     void restoreSession();
     bool clearSession(QString *message);
     QStringList sessionProblems() const;  // for the user: what is wrong now, and what was at the start
-    void clearSessionInteractive(QWidget *parent);
+    void clearSessionInteractive();
     QString saveBeforeQuit();
 
     void buildTray();
     void createTrayIcon(int attempt);
     void updateTrayMenu();
-    void showPanel();
-    bool stepsAside(const QUuid &id, const PinWindow *window) const;
-    void askFor(const QUuid &id);
-    void setPanelInFront(bool on);
-    void onPanelFrontChanged(bool front);
-    void onPanelLeft();
-    void focusMovesOn();
+    void createPanel(QScreen *screen, const QSize &size);
+    ManagePanel *showPanel();  // never null, but perhaps not visible yet
+    void setPanelAside(bool aside);
+    bool panelStaysForDialogs() const;
+    QWidget *dialogParent() const;
+    void keepInSight(const QUuid &id);
+    void leaveScreen(const QScreen *gone);
     void reportWindowProblem();
     void refreshPanelStatus();
     void notify(const QString &text, bool warning = false);
@@ -162,7 +160,7 @@ private:
     quint64 m_counter = 0;
     int m_backendIndex = 0;
     bool m_concealed = false;
-    bool m_panelWasVisible = false;
+    bool m_panelAfterwards = false;  // the manage window opens once the capture or the dialog is over
     bool m_skipSaveThisRun = false;
     bool m_quitting = false;
     bool m_toldAboutAuthorization = false;
@@ -176,12 +174,10 @@ private:
     QHash<QString, MeasuredScale> m_screenScale;  // learned from exact frames; Qt rounds fractional scales up
     QHash<QUuid, Displaced> m_displaced;
     int m_dialogs = 0;  // modal dialogs that are open; pins step aside meanwhile
-    bool m_panelInFront = false;  // the pins on its screen step aside
-    QSet<QUuid> m_askedFor;       // ... except these
-    QTimer m_panelLeave;
-    QDeadlineTimer m_panelReturns;  // until then it does not get the focus because the user turned to it
     QStringList m_restoreWarnings;
     QString m_windowProblem;
+    QString m_leftBehind;  // the latest picture file of the system that was not removed
+    bool m_toldAboutLeftBehind = false;
     QString m_lastScreenName;
     QStringList m_startupNotes;
     QStringList m_captureNotes;

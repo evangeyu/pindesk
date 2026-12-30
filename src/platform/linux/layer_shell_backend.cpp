@@ -19,7 +19,7 @@
 namespace pd {
 
 namespace {
-constexpr char kPlainOverlay[] = "pindeskPlainOverlay";
+constexpr char kRefused[] = "pindeskLayerRefused";  // this one is an ordinary window
 }  // namespace
 
 std::unique_ptr<LayerShellWindowBackend> LayerShellWindowBackend::tryCreate(QString *whyNot)
@@ -54,7 +54,7 @@ std::unique_ptr<LayerShellWindowBackend> LayerShellWindowBackend::tryCreate(QStr
         // One trial on a window that is never shown. When it fails, ordinary windows are used.
         QWindow trial;
         trial.create();
-        if (!api->attachPin(&trial, 0, 0, true)) {
+        if (!api->attach(&trial, 0, 0, PINDESK_LAYER_PASSIVE)) {
             lastError = QStringLiteral("窗口不能成为层窗口");
             break;
         }
@@ -70,39 +70,61 @@ void LayerShellWindowBackend::preparePin(QWidget *pin, QScreen *screen, const QP
 {
     pin->setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
     pin->setWindowTitle(QStringLiteral("PinDesk-Pin"));
-    attach(pin, screen, posInScreen, false);
+    if (attach(pin, screen, posInScreen, 0))
+        return;
+    // Usable, but the desktop decides where it goes.
+    m_pinRefused = true;
+    m_problem = QStringLiteral("有贴图没能成为层窗口：它的位置由桌面安排，也可能被别的窗口盖住");
 }
 
-void LayerShellWindowBackend::prepareGhost(QWidget *ghost, QScreen *screen, const QPoint &posInScreen)
+bool LayerShellWindowBackend::preparePanel(QWidget *panel, QScreen *screen, const QPoint &posInScreen)
+{
+    const Qt::WindowFlags usual = panel->windowFlags();
+    panel->setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+    if (attach(panel, screen, posInScreen, PINDESK_LAYER_PANEL))
+        return true;
+    m_problem = QStringLiteral("管理窗口没能成为层窗口：它可能被贴图盖住");
+    panel->setWindowFlags(usual);
+    return m_plain.preparePanel(panel, screen, posInScreen);
+}
+
+bool LayerShellWindowBackend::layerShell(const QWidget *window) const
+{
+    return !window || !window->property(kRefused).toBool();
+}
+
+bool LayerShellWindowBackend::prepareGhost(QWidget *ghost, QScreen *screen, const QPoint &posInScreen, bool ofPanel)
 {
     ghost->setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowTransparentForInput);
     ghost->setWindowTitle(QStringLiteral("PinDesk-Drag"));
-    attach(ghost, screen, posInScreen, true);
+    return attach(ghost, screen, posInScreen, PINDESK_LAYER_PASSIVE | (ofPanel ? PINDESK_LAYER_PANEL : 0));
 }
 
-void LayerShellWindowBackend::attach(QWidget *pin, QScreen *screen, const QPoint &posInScreen, bool passive)
+bool LayerShellWindowBackend::attach(QWidget *widget, QScreen *screen, const QPoint &posInScreen, int flags)
 {
     // Order matters: the screen first, then the native window, then the layer role.
     // Changing the screen later would recreate the native window without the role.
     if (screen)
-        pin->setScreen(screen);
-    pin->winId();
-    QWindow *window = pin->windowHandle();
+        widget->setScreen(screen);
+    widget->winId();
+    QWindow *window = widget->windowHandle();
     if (screen && window->screen() != screen)
         window->setScreen(screen);
-    // Refused, it is an ordinary window: usable, but the desktop decides where it goes.
-    if (!m_api->attachPin(window, posInScreen.x(), posInScreen.y(), passive) && !passive)
-        m_problem = QStringLiteral("有贴图没能成为层窗口：它的位置由桌面安排，也可能被别的窗口盖住");
+    if (!m_api->attach(window, posInScreen.x(), posInScreen.y(), flags)) {
+        widget->setProperty(kRefused, true);
+        return false;
+    }
     if (screen)
-        pin->move(screen->geometry().topLeft() + posInScreen);
+        widget->move(screen->geometry().topLeft() + posInScreen);
+    return true;
 }
 
 void LayerShellWindowBackend::movePin(QWidget *pin, QScreen *screen, const QPoint &posInScreen)
 {
     QWindow *window = pin->windowHandle();
-    if (!window)
+    if (!window || !layerShell(pin))
         return;
-    m_api->movePin(window, posInScreen.x(), posInScreen.y());
+    m_api->move(window, posInScreen.x(), posInScreen.y());
     // The compositor ignores this, but it keeps Qt's own idea of where the window is
     // correct, which is what popup menus are placed against.
     if (screen)
@@ -123,16 +145,16 @@ void LayerShellWindowBackend::prepareOverlay(QWidget *overlay, QScreen *screen)
         window->setScreen(screen);
     if (!m_api->attachOverlay(window)) {
         m_problem = QStringLiteral("选区窗口没能成为层窗口，这次改用普通的全屏窗口");
-        overlay->setProperty(kPlainOverlay, true);
+        overlay->setProperty(kRefused, true);
     }
 }
 
 void LayerShellWindowBackend::showOverlay(QWidget *overlay, QScreen *screen)
 {
-    if (overlay->property(kPlainOverlay).toBool())
-        m_plain.showOverlay(overlay, screen);
-    else
+    if (layerShell(overlay))
         overlay->show();
+    else
+        m_plain.showOverlay(overlay, screen);
 }
 
 void LayerShellWindowBackend::sync()

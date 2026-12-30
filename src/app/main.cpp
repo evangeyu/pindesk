@@ -120,29 +120,45 @@ int runInstall(const pd::Command &command, const QString &cwd)
     return code;
 }
 
-// Removes what this program wrote itself: its settings file and its own data folder. Either both
-// go or, while PinDesk runs in another graphical session of the same user, neither.
+// Removes what this program wrote itself: its settings file and the files of the saved session,
+// by name, then the folders that are empty after that. Either both go or neither: not while
+// PinDesk runs in another graphical session of the same user, nor when one of the two cannot be
+// looked at, because then nobody knows whether it is in use or would stay behind.
 int purge(const QString &settingsFile, const QString &dataDir, QTextStream &out, QTextStream &err)
 {
     int code = 0;
-    const bool hasData = !dataDir.isEmpty() && QDir(dataDir).exists();
+    const auto refuse = [&err](const QString &why) {
+        err << QStringLiteral("没有删除设置和保存的会话：%1").arg(why) << Qt::endl;
+        return 1;
+    };
+    for (const QString &path : {settingsFile, dataDir}) {
+        if (!path.isEmpty() && pd::presenceOf(path) == pd::Presence::Unknown)
+            return refuse(QStringLiteral("无法查看 %1，请检查它和上级目录的权限").arg(path));
+    }
+    const bool hasSettings = pd::presenceOf(settingsFile) == pd::Presence::There;
+    const bool hasData = !dataDir.isEmpty() && pd::presenceOf(dataDir) == pd::Presence::There;
+    if (const QString folder = QFileInfo(settingsFile).absolutePath(); hasSettings && !QFileInfo(folder).isWritable())
+        return refuse(QStringLiteral("不能改动目录 %1，请检查它的权限").arg(folder));
+
     std::optional<pd::SessionStore> store;
     if (hasData) {
         store.emplace(dataDir);
         QString why;
-        if (!store->lock(&why)) {
-            err << QStringLiteral("没有删除设置和保存的会话：%1").arg(why) << Qt::endl;
-            return 1;
-        }
-        const QString session = dataDir + QStringLiteral("/session");
-        if (QDir(session).removeRecursively()) {
+        if (!store->lock(&why))
+            return refuse(why);
+        switch (store->clear(&why)) {
+        case pd::SessionStore::Cleared::All:
             out << QStringLiteral("已删除保存的会话：%1").arg(dataDir) << Qt::endl;
-        } else {
-            err << QStringLiteral("没能删干净保存的会话：%1").arg(session) << Qt::endl;
+            break;
+        case pd::SessionStore::Cleared::Partly:
+            err << QStringLiteral("保存的会话没有删干净，%1").arg(why) << Qt::endl;
             code = 1;
+            break;
+        case pd::SessionStore::Cleared::Nothing:
+            return refuse(why);
         }
     }
-    if (QFile::exists(settingsFile)) {
+    if (hasSettings) {
         if (QFile::remove(settingsFile)) {
             out << QStringLiteral("已删除设置：%1").arg(settingsFile) << Qt::endl;
         } else {

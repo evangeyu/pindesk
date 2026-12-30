@@ -40,9 +40,9 @@
 #include <QStandardPaths>
 #include <QSystemTrayIcon>
 #include <QUrl>
-#include <QWindow>
 
 #include <cmath>
+#include <utility>
 
 namespace pd {
 
@@ -100,8 +100,8 @@ static QString brief(const QStringList &problems)
     return text;
 }
 
-// Dialogs are ordinary windows, and pins stay above those: while one is open the pins step
-// aside, the way they do for a capture.
+// Dialogs are ordinary windows, and pins stay above those: while one is open the pins and the
+// manage window step aside, the way they do for a capture.
 class Controller::PinsAside
 {
 public:
@@ -114,16 +114,17 @@ public:
     {
         --m_controller->m_dialogs;
         update();
-        m_controller->focusMovesOn();
-        m_controller->m_panelLeave.start();  // the manage window is active again by then, or left
     }
     Q_DISABLE_COPY_MOVE(PinsAside)
 
 private:
     void update()
     {
-        if (m_controller->m_stage == Stage::Idle)
-            m_controller->setPinsConcealed(m_controller->m_dialogs > 0);
+        if (m_controller->m_stage != Stage::Idle)
+            return;
+        m_controller->setPinsConcealed(m_controller->m_dialogs > 0);
+        if (!m_controller->panelStaysForDialogs())
+            m_controller->setPanelAside(m_controller->m_dialogs > 0);
     }
     Controller *m_controller;
 };
@@ -147,8 +148,8 @@ Controller::Controller(QObject *parent) : QObject(parent), m_pins(new PinManager
     });
 
     connect(m_pins, &PinManager::added, this, [this](const QUuid &id) {
-        m_askedFor.insert(id);
         createWindow(id, true);
+        keepInSight(id);
         scheduleSave();
         updateTrayMenu();
     });
@@ -163,10 +164,6 @@ Controller::Controller(QObject *parent) : QObject(parent), m_pins(new PinManager
         scheduleSave();
         updateTrayMenu();
     });
-
-    m_panelLeave.setSingleShot(true);
-    m_panelLeave.setInterval(200);
-    connect(&m_panelLeave, &QTimer::timeout, this, &Controller::onPanelLeft);
 
     m_saveTimer.setSingleShot(true);
     connect(&m_saveTimer, &QTimer::timeout, this, &Controller::saveNow);
@@ -190,6 +187,7 @@ Controller::Controller(QObject *parent) : QObject(parent), m_pins(new PinManager
     });
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this](QScreen *screen) {
         arrangePins(screen);  // at once: the views on it cannot outlive it
+        leaveScreen(screen);
         onLayoutChanged();
     });
 }
@@ -240,15 +238,10 @@ bool Controller::beginCapture(const Mode &mode, int settleMs, QString *why)
     m_stage = Stage::Preparing;
     m_captureNotes.clear();
 
-    m_panelInFront = false;  // before it hides, so that its pins do not flash up in between
-    m_panelWasVisible = m_panel && m_panel->isVisible();
-    if (m_panelWasVisible) {
-        m_panel->hide();
+    if (m_panel && m_panel->isVisible())
         settleMs = qMax(settleMs, kMenuSettleMs);
-    }
-    if (mode.includePins) {
-        setPinsConcealed(false);  // also those that made room for the manage window
-    } else {
+    setPanelAside(true);
+    if (!mode.includePins) {
         // Old pins step aside so that pin A is not captured again inside pin B.
         bool anyUnmapped = false;
         for (PinWindow *window : std::as_const(m_windows))
@@ -287,6 +280,10 @@ void Controller::onCaptureFinished(quint64 requestId, const CaptureResult &resul
     if (isKwin)
         m_kwinAuthorized = result.notAuthorized ? 0 : (result.status == CaptureResult::Status::Ok ? 1 : m_kwinAuthorized);
 
+    if (!result.leftBehind.isEmpty()) {
+        m_captureNotes.append(result.leftBehind);
+        m_leftBehind = result.leftBehind;  // told when the capture is over
+    }
     if (result.status == CaptureResult::Status::Cancelled) {
         endCapture(result.error);
         return;
@@ -404,14 +401,13 @@ void Controller::endCapture(const QString &message, bool warning)
     m_stage = Stage::Idle;
     // Every way out of a round, success or not, restores the pins.
     setPinsConcealed(m_dialogs > 0);
-    if (m_panelWasVisible && m_panel) {
-        m_panelLeave.stop();
-        focusMovesOn();
-        m_panel->show();
-        m_panelWasVisible = false;
-    }
+    setPanelAside(false);
     if (!message.isEmpty())
         notify(message, warning);
+    if (!m_leftBehind.isEmpty() && !m_toldAboutLeftBehind) {
+        m_toldAboutLeftBehind = true;  // after that only in the report of `pindesk doctor`
+        notify(m_leftBehind, true);
+    }
     if (m_kwinAuthorized == 0 && !m_toldAboutAuthorization && !platform::desktopEntryPath().isEmpty()) {
         m_toldAboutAuthorization = true;
         notify(QStringLiteral("这次是从系统返回的整张桌面图里按显示器切出来的。运行一次 pindesk install，"
@@ -424,7 +420,7 @@ void Controller::setPinsConcealed(bool on)
 {
     m_concealed = on;
     for (auto it = m_windows.cbegin(); it != m_windows.cend(); ++it)
-        it.value()->setConcealed(on || stepsAside(it.key(), it.value()));
+        it.value()->setConcealed(on);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -536,7 +532,7 @@ void Controller::openView(const QUuid &id, QScreen *screen, bool flash)
             m_pins->toggleAllHidden();
     });
     m_windows.insert(id, window);
-    window->setConcealed(m_concealed || stepsAside(id, window));
+    window->setConcealed(m_concealed);
     window->setWanted(!m_pins->isUserHidden(id));
     if (flash)
         window->flash();
@@ -546,7 +542,6 @@ void Controller::openView(const QUuid &id, QScreen *screen, bool flash)
 void Controller::destroyWindow(const QUuid &id)
 {
     if (PinWindow *window = m_windows.take(id)) {
-        focusMovesOn();
         window->closeMenu();
         window->hide();
         window->deleteLater();
@@ -555,14 +550,8 @@ void Controller::destroyWindow(const QUuid &id)
 
 void Controller::applyVisibility()
 {
-    for (auto it = m_windows.cbegin(); it != m_windows.cend(); ++it) {
-        const bool wanted = !m_pins->isUserHidden(it.key());
-        if (wanted && !it.value()->isWanted())
-            askFor(it.key());
-        else if (!wanted && it.value()->isWanted())
-            focusMovesOn();
-        it.value()->setWanted(wanted);
-    }
+    for (auto it = m_windows.cbegin(); it != m_windows.cend(); ++it)
+        it.value()->setWanted(!m_pins->isUserHidden(it.key()));
 }
 
 // Something of the window system did not work as expected. Said once, and in the doctor report.
@@ -608,7 +597,7 @@ void Controller::savePinInteractive(const QUuid &id)
     // The dialog adds the suffix itself, so it asks about the file that is really replaced.
     const QString png = QStringLiteral("PNG 图片 (*.png)");
     const QString jpeg = QStringLiteral("JPEG 图片 (*.jpg)");
-    QFileDialog dialog(nullptr, QStringLiteral("另存为"));
+    QFileDialog dialog(dialogParent(), QStringLiteral("另存为"));
     dialog.setAcceptMode(QFileDialog::AcceptSave);
     dialog.setNameFilters({png, jpeg, QStringLiteral("所有文件 (*)")});
     dialog.setDefaultSuffix(QStringLiteral("png"));
@@ -624,7 +613,7 @@ void Controller::savePinInteractive(const QUuid &id)
     if (savePinTo(id, path, &error))
         m_settings.setValue(QStringLiteral("export/lastDir"), QFileInfo(path).absolutePath());
     else
-        QMessageBox::warning(nullptr, QStringLiteral("PinDesk"), error + QStringLiteral("\n贴图仍然保留，可以换一个位置再存。"));
+        QMessageBox::warning(dialogParent(), QStringLiteral("PinDesk"), error + QStringLiteral("\n贴图仍然保留，可以换一个位置再存。"));
 }
 
 void Controller::movePinToScreen(const QUuid &id, const QString &screenName, const QPoint &pos, bool dropped)
@@ -632,13 +621,11 @@ void Controller::movePinToScreen(const QUuid &id, const QString &screenName, con
     const PinState *s = m_pins->find(id);
     QScreen *screen = screenByName(screenName);
     PinWindow *old = m_windows.value(id);
-    const QList<QPointer<QWidget>> ghosts = old ? old->takeGhosts() : QList<QPointer<QWidget>>();
+    const GhostList ghosts = old ? old->takeGhosts() : GhostList();
     if (!s || !screen) {
-        for (const QPointer<QWidget> &ghost : ghosts)
-            delete ghost;
+        removeGhosts(ghosts);
         return;
     }
-    m_askedFor.insert(id);
     const QSize target = screen->geometry().size();
     const QPoint clamped = clampTopLeft(pos, pinWindowSize(*s), QRect(QPoint(0, 0), target), PinWindow::kMinVisible);
     m_pins->modify(id, [&](PinState &st) {
@@ -650,12 +637,12 @@ void Controller::movePinToScreen(const QUuid &id, const QString &screenName, con
     // A layer surface cannot change outputs: same pin, new view on the other screen.
     destroyWindow(id);
     createWindow(id, !dropped);
-    if (PinWindow *window = m_windows.value(id)) {
+    if (PinWindow *window = m_windows.value(id))
         window->takeOverFrom(ghosts);
-    } else {
-        for (const QPointer<QWidget> &ghost : ghosts)
-            delete ghost;
-    }
+    else
+        removeGhosts(ghosts);
+    if (!dropped)
+        keepInSight(id);
     m_lastScreenName = screenName;
 }
 
@@ -890,8 +877,17 @@ void Controller::restoreSession()
     if (!loaded.warnings.isEmpty())
         notify(brief(loaded.warnings), true);
     // Only images and their final view state come back; no command is replayed.
-    for (const PinState &state : loaded.snapshot.pins)
+    for (PinState state : loaded.snapshot.pins) {
+        // A place outside its screen, which this program does not save, would never be seen again.
+        if (state.hasPos) {
+            if (state.screenSize.isEmpty()) {
+                const QScreen *screen = screenByName(state.screenName);
+                state.screenSize = (screen ? screen : preferredScreen())->geometry().size();
+            }
+            state.pos = clampTopLeft(state.pos, pinWindowSize(state), QRect(QPoint(0, 0), state.screenSize), PinWindow::kMinVisible);
+        }
         m_pins->add(state);
+    }
     m_pins->setHiddenSet(loaded.snapshot.hidden);
 }
 
@@ -928,22 +924,22 @@ QStringList Controller::sessionProblems() const
     return problems;
 }
 
-void Controller::clearSessionInteractive(QWidget *parent)
+void Controller::clearSessionInteractive()
 {
     QString text = QStringLiteral("删除本程序保存的会话？\n桌面上现有的贴图和你导出过的文件不受影响。");
     if (restoreEnabled())
         text += QStringLiteral("\n本次运行也不再保存会话：退出后，现在桌面上的贴图不会恢复。下次启动后照常保存。");
     const PinsAside aside(this);
-    if (QMessageBox::question(parent, QStringLiteral("PinDesk"), text) != QMessageBox::Yes)
+    if (QMessageBox::question(dialogParent(), QStringLiteral("PinDesk"), text) != QMessageBox::Yes)
         return;
     QString message;
     if (clearSession(&message))
         notify(message);
     else
-        QMessageBox::warning(parent, QStringLiteral("PinDesk"), message);
+        QMessageBox::warning(dialogParent(), QStringLiteral("PinDesk"), message);
 }
 
-// Writes what is still pending; the answer says why pins would be lost by quitting now.
+// Writes what is still pending; the answer says what would be lost by quitting now, and why.
 QString Controller::saveBeforeQuit()
 {
     if (!restoreEnabled() || m_skipSaveThisRun)
@@ -951,15 +947,22 @@ QString Controller::saveBeforeQuit()
     m_saveTimer.stop();
     saveNow();
     m_store->flush();
-    return m_pins->count() > 0 ? m_store->lastError() : QString();
+    const QString problem = m_store->lastError();
+    if (problem.isEmpty())
+        return {};
+    if (m_pins->count() > 0)
+        return QStringLiteral("有贴图没有保存，退出后就找不回来了：\n%1").arg(problem);
+    if (m_store->savedPins() > 0)
+        return QStringLiteral("关掉的贴图没能从保存的会话里去掉，下次启动时可能又会出现：\n%1").arg(problem);
+    return {};
 }
 
 void Controller::quitInteractive()
 {
     if (const QString problem = saveBeforeQuit(); !problem.isEmpty()) {
         const PinsAside aside(this);
-        const auto answer = QMessageBox::question(nullptr, QStringLiteral("PinDesk"),
-                                                  QStringLiteral("有贴图没有保存，退出后就找不回来了：\n%1\n\n仍然退出？").arg(problem),
+        const auto answer = QMessageBox::question(dialogParent(), QStringLiteral("PinDesk"),
+                                                  QStringLiteral("%1\n\n仍然退出？").arg(problem),
                                                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
         if (answer != QMessageBox::Yes)
             return;
@@ -1037,7 +1040,7 @@ void Controller::buildTray()
         if (!on)
             scheduleSave();
     });
-    options->addAction(QStringLiteral("清除本地会话…"), this, [this] { clearSessionInteractive(nullptr); });
+    options->addAction(QStringLiteral("清除本地会话…"), this, &Controller::clearSessionInteractive);
 
     m_trayMenu->addAction(QStringLiteral("退出"), this, &Controller::quitInteractive);
 
@@ -1108,125 +1111,155 @@ void Controller::refreshPanelStatus()
     text += QStringLiteral("\n快捷键：%1").arg(shortcutStatusText());
     if (const QStringList problems = sessionProblems(); !problems.isEmpty())
         text += QStringLiteral("\n会话：%1").arg(brief(problems));
-    text += QStringLiteral("\n本窗口在前台时，这块屏上的贴图会暂时让开；双击列表里的一张可以看到它。");
     m_panel->setStatusText(text);
     m_panel->refresh();
 }
 
-void Controller::showPanel()
+// ---------------------------------------------------------------------------------------
+// The manage window
+//
+// It must never be behind the pins. Where pins are layer surfaces it is one as well, on the layer
+// above theirs, and stays on one screen: on another one it takes a new window. Elsewhere it is an
+// ordinary window that stays on top like the pins.
+
+void Controller::createPanel(QScreen *screen, const QSize &size)
 {
-    if (!m_panel) {
-        m_panel = new ManagePanel(m_pins);
-        m_panel->setWindowIcon(makeIcon());
-        connect(m_panel, &ManagePanel::captureRequested, this, [this] {
-            QString why;
-            if (!beginCapture(defaultMode(), kMenuSettleMs, &why))
-                notify(why, true);
-        });
-        connect(m_panel, &ManagePanel::pasteRequested, this, [this] {
-            QString why;
-            if (!pasteFromClipboard(&why))
-                notify(why, true);
-        });
-        connect(m_panel, &ManagePanel::openFileRequested, this, [this] {
-            QStringList files;
-            {
-                const PinsAside aside(this);
-                files = QFileDialog::getOpenFileNames(
-                    m_panel, QStringLiteral("选择图片"), QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
-                    QStringLiteral("图片 (*.png *.jpg *.jpeg *.bmp *.webp *.gif);;所有文件 (*)"));
-            }
-            QStringList errors;
-            pinFiles(files, QDir::currentPath(), &errors);
-            if (!errors.isEmpty())
-                notify(errors.join(QLatin1Char('\n')), true);
-        });
-        connect(m_panel, &ManagePanel::toggleAllRequested, this, [this] { m_pins->toggleAllHidden(); });
-        connect(m_panel, &ManagePanel::undoCloseRequested, this, [this] { m_pins->restoreLastClosed(); });
-        connect(m_panel, &ManagePanel::closePinRequested, this, [this](const QUuid &id) { m_pins->close(id); });
-        connect(m_panel, &ManagePanel::copyPinRequested, this, [this](const QUuid &id) { copyPin(id, false); });
-        connect(m_panel, &ManagePanel::savePinRequested, this, &Controller::savePinInteractive);
-        connect(m_panel, &ManagePanel::revealPinRequested, this, [this](const QUuid &id) {
-            m_pins->reveal(id);
-            askFor(id);
-            if (PinWindow *window = m_windows.value(id)) {
-                window->raise();
-                window->flash();
-            }
-        });
-        connect(m_panel, &ManagePanel::clearSessionRequested, this, [this] { clearSessionInteractive(m_panel); });
-        connect(m_panel, &ManagePanel::frontChanged, this, &Controller::onPanelFrontChanged);
-        connect(m_panel, &ManagePanel::used, this, [this] {
-            m_panelReturns = {};
-            if (m_panel->isActiveWindow())
-                setPanelInFront(true);
-        });
-        m_panel->winId();
-        connect(m_panel->windowHandle(), &QWindow::screenChanged, this, [this] { setPinsConcealed(m_concealed); });
+    if (m_panel) {
+        m_panel->hide();
+        m_panel->deleteLater();  // perhaps in the middle of one of its own events
     }
-    m_panelReturns = {};
+    m_panel = new ManagePanel(m_pins, m_windowBackend.get(), screen, size);
+    m_panel->setWindowIcon(makeIcon());
+    connect(m_panel, &ManagePanel::captureRequested, this, [this] {
+        QString why;
+        if (!beginCapture(defaultMode(), kMenuSettleMs, &why))
+            notify(why, true);
+    });
+    connect(m_panel, &ManagePanel::pasteRequested, this, [this] {
+        QString why;
+        if (!pasteFromClipboard(&why))
+            notify(why, true);
+    });
+    connect(m_panel, &ManagePanel::openFileRequested, this, [this] {
+        QStringList files;
+        {
+            const PinsAside aside(this);
+            files = QFileDialog::getOpenFileNames(
+                dialogParent(), QStringLiteral("选择图片"), QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
+                QStringLiteral("图片 (*.png *.jpg *.jpeg *.bmp *.webp *.gif);;所有文件 (*)"));
+        }
+        QStringList errors;
+        pinFiles(files, QDir::currentPath(), &errors);
+        if (!errors.isEmpty())
+            notify(errors.join(QLatin1Char('\n')), true);
+    });
+    connect(m_panel, &ManagePanel::toggleAllRequested, this, [this] { m_pins->toggleAllHidden(); });
+    connect(m_panel, &ManagePanel::undoCloseRequested, this, [this] { m_pins->restoreLastClosed(); });
+    connect(m_panel, &ManagePanel::closePinRequested, this, [this](const QUuid &id) { m_pins->close(id); });
+    connect(m_panel, &ManagePanel::copyPinRequested, this, [this](const QUuid &id) { copyPin(id, false); });
+    connect(m_panel, &ManagePanel::savePinRequested, this, &Controller::savePinInteractive);
+    connect(m_panel, &ManagePanel::revealPinRequested, this, [this](const QUuid &id) {
+        m_pins->reveal(id);
+        keepInSight(id);
+        if (PinWindow *window = m_windows.value(id)) {
+            window->raise();
+            window->flash();
+        }
+    });
+    connect(m_panel, &ManagePanel::clearSessionRequested, this, &Controller::clearSessionInteractive);
+    connect(m_panel, &ManagePanel::droppedOnScreen, this,
+            [this](QScreen *to, const QPoint &pos, const GhostList &ghosts) {
+                createPanel(to, m_panel->size());
+                m_panel->moveInScreen(pos);
+                m_panel->show();
+                // They show the same picture in the same place until the new window is painted.
+                QTimer::singleShot(100, this, [ghosts] { removeGhosts(ghosts); });
+            });
+    reportWindowProblem();
     refreshPanelStatus();
+}
+
+ManagePanel *Controller::showPanel()
+{
+    QScreen *screen = screenByName(platform::activeScreenName());
+    if (!screen)
+        screen = preferredScreen();
+    if (!m_panel || (m_panel->hasOwnFrame() && m_panel->panelScreen() != screen))
+        createPanel(screen, m_panel ? m_panel->size() : QSize());
+    if (m_stage != Stage::Idle || (m_dialogs > 0 && !panelStaysForDialogs())) {
+        m_panelAfterwards = true;  // not on top of the selection or of a dialog
+        return m_panel;
+    }
+    if (m_panel->hasOwnFrame() && m_panel->isVisible() && !m_panel->isActiveWindow())
+        m_panel->hide();  // a layer surface gets the keyboard when it appears
     m_panel->show();
-    m_panel->raise();
-    m_panel->activateWindow();
-    if (m_panel->isActiveWindow())
-        setPanelInFront(true);
+    refreshPanelStatus();
+    if (!m_panel->hasOwnFrame()) {
+        m_panel->raise();
+        m_panel->activateWindow();
+    }
+    return m_panel;
 }
 
-// The manage window is an ordinary window, and pins stay above those. While the user works in
-// it, the pins on its screen step aside. A Wayland program does not learn where its own window
-// is, so it cannot be only those that really cover it. Pins the user asks for meanwhile (a
-// double click in the list, a new one, "show all") stay until the window is used again.
-
-bool Controller::stepsAside(const QUuid &id, const PinWindow *window) const
+void Controller::setPanelAside(bool aside)
 {
-    if (!m_panelInFront || !m_panel || m_askedFor.contains(id))
-        return false;
-    // Where the desktop places the pins, only the window itself knows its screen.
-    const QScreen *screen = m_windowBackend->canPosition() ? window->pinScreen() : window->screen();
-    return screen == m_panel->screen();
-}
-
-void Controller::askFor(const QUuid &id)
-{
-    m_askedFor.insert(id);
-    if (PinWindow *window = m_windows.value(id))
-        window->setConcealed(m_concealed || stepsAside(id, window));
-}
-
-void Controller::setPanelInFront(bool on)
-{
-    m_panelLeave.stop();
-    m_panelInFront = on;
-    m_askedFor.clear();
-    setPinsConcealed(m_concealed);
-}
-
-void Controller::onPanelFrontChanged(bool front)
-{
-    if (front) {
-        m_panelLeave.stop();
-        if (!m_panelInFront && m_panelReturns.hasExpired())
-            setPanelInFront(true);
-    } else if (m_panel && !m_panel->isVisible()) {
-        onPanelLeft();
-    } else {
-        m_panelLeave.start();  // perhaps only for a dialog of its own
+    if (aside) {
+        m_panelAfterwards = m_panelAfterwards || (m_panel && m_panel->isVisible());
+        if (m_panel)
+            m_panel->hide();
+    } else if (std::exchange(m_panelAfterwards, false) && m_panel) {
+        m_panel->show();
     }
 }
 
-// When one of this program's windows goes away, the desktop often gives the focus to the manage
-// window next. The user has not turned to it then, so that is no reason to move pins.
-void Controller::focusMovesOn()
+// Where the desktop alone decides about places, a window that hides comes back somewhere else.
+// There it stays, and dialogs belong to it, which keeps them above it.
+bool Controller::panelStaysForDialogs() const
 {
-    if (!m_panelInFront)
-        m_panelReturns.setRemainingTime(1000);
+    return !m_windowBackend->canPosition(m_panel);
 }
 
-void Controller::onPanelLeft()
+QWidget *Controller::dialogParent() const
 {
-    if (m_panelInFront && m_dialogs == 0 && !(m_panel && m_panel->isVisible() && m_panel->isActiveWindow()))
-        setPanelInFront(false);
+    return m_panel && m_panel->isVisible() ? m_panel.data() : nullptr;
+}
+
+// A pin that was just made or asked for must not end up out of sight behind the manage window:
+// that one moves aside then.
+void Controller::keepInSight(const QUuid &id)
+{
+    const PinState *s = m_pins->find(id);
+    const PinWindow *window = m_windows.value(id);
+    if (!s || !window || !m_panel || !m_panel->isVisible())
+        return;
+    QScreen *screen = m_panel->panelScreen();
+    if (screen && screen == window->pinScreen() && m_windowBackend->canPosition(m_panel) && m_windowBackend->canPosition(window))
+        m_panel->moveInScreen(makeRoom(m_panel->placeInScreen(), workAreaInScreen(screen), QRect(s->pos, pinWindowSize(*s))));
+    if (!m_panel->hasOwnFrame())
+        m_panel->raise();
+}
+
+// The screen is going away, and with it a manage window that belongs to it.
+void Controller::leaveScreen(const QScreen *gone)
+{
+    if (!m_panel || !m_panel->hasOwnFrame() || (m_panel->panelScreen() && m_panel->panelScreen() != gone))
+        return;
+    QScreen *other = nullptr;
+    const QList<QScreen *> screens = QGuiApplication::screens();
+    for (QScreen *candidate : screens) {
+        if (candidate != gone && !candidate->name().isEmpty() && (!other || candidate == QGuiApplication::primaryScreen()))
+            other = candidate;
+    }
+    const bool visible = m_panel->isVisible();
+    if (other) {
+        createPanel(other, m_panel->size());
+        if (visible)
+            m_panel->show();
+    } else {
+        m_panel->hide();
+        m_panel->deleteLater();
+        m_panel = nullptr;
+    }
 }
 
 void Controller::setupHotkeys()
@@ -1445,8 +1478,7 @@ ipc::Reply Controller::execute(const Command &command, const QString &workingDir
             reply.out = QStringLiteral("已贴出剪贴板里的图片");
         } else if (platform::sessionInfo().wayland) {
             // Wayland hands the clipboard only to a focused window.
-            showPanel();
-            m_panel->requestPasteWhenActive();
+            showPanel()->requestPasteWhenActive();
             reply.out = QStringLiteral("已打开管理窗口：在它获得焦点后会读取剪贴板");
         } else {
             reply.code = 1;
@@ -1482,7 +1514,7 @@ ipc::Reply Controller::execute(const Command &command, const QString &workingDir
     case Command::Kind::Quit:
         reply.out = QStringLiteral("正在退出");
         if (const QString problem = saveBeforeQuit(); !problem.isEmpty())
-            reply.err = QStringLiteral("贴图没有保存：%1").arg(problem);
+            reply.err = problem;
         QTimer::singleShot(0, this, &Controller::quit);
         break;
     case Command::Kind::List:
@@ -1598,6 +1630,20 @@ QJsonObject Controller::stateJson() const
         pins.append(o);
     }
     root.insert(QStringLiteral("pins"), pins);
+
+    if (m_panel && m_panel->isVisible()) {
+        QJsonObject panel;
+        const QScreen *screen = m_panel->panelScreen();
+        const QRect place = m_panel->placeInScreen();
+        panel.insert(QStringLiteral("aboveThePins"), m_panel->hasOwnFrame());
+        panel.insert(QStringLiteral("active"), m_panel->isActiveWindow());
+        panel.insert(QStringLiteral("screen"), screen ? screen->name() : QString());
+        panel.insert(QStringLiteral("x"), place.x());
+        panel.insert(QStringLiteral("y"), place.y());
+        panel.insert(QStringLiteral("width"), place.width());
+        panel.insert(QStringLiteral("height"), place.height());
+        root.insert(QStringLiteral("panel"), panel);
+    }
     return root;
 }
 
@@ -1675,6 +1721,8 @@ QJsonObject Controller::doctorJson() const
     QStringList notes = m_startupNotes;
     if (const QString problem = m_windowBackend->problem(); !problem.isEmpty())
         notes.append(problem);
+    if (!m_leftBehind.isEmpty())
+        notes.append(m_leftBehind);
     root.insert(QStringLiteral("notes"), QJsonArray::fromStringList(notes));
     return root;
 }

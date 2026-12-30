@@ -33,7 +33,7 @@ private:
     void request(bool interactive);
     void subscribe(const QString &path);
     void unsubscribe();
-    void finish(const CaptureResult &result);
+    void finish(CaptureResult result);
     void fail(const QString &error);
     void handleImage(const QImage &image);
 
@@ -46,6 +46,7 @@ private:
     qint64 m_startedMs = 0;
     QTimer m_timeout;
     QStringList m_notes;
+    QStringList m_leftBehind;  // over both requests of a round
 };
 
 }  // namespace pd

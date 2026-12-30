@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 喻斌强
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.22)
-project(PinDesk VERSION 0.2.0 LANGUAGES CXX)
+project(PinDesk VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,6 +40,7 @@ target_link_libraries(pd_core PUBLIC Qt6::Gui)
 add_library(pd_ui STATIC
   src/ui/selection_overlay.cpp
   src/ui/selection_session.cpp
+  src/ui/ghost_drag.cpp
   src/ui/pin_window.cpp
   src/ui/manage_panel.cpp
   src/platform/window_backend.cpp
@@ -144,9 +145,13 @@ elseif(UNIX AND NOT APPLE)
   set(CPACK_GENERATOR DEB)
   set(CPACK_DEBIAN_PACKAGE_MAINTAINER "喻斌强")
   set(CPACK_DEBIAN_PACKAGE_SECTION graphics)
-  set(CPACK_DEBIAN_PACKAGE_DEPENDS
-      "libqt6core6t64 (>= 6.5), libqt6gui6 (>= 6.5), libqt6widgets6 (>= 6.5), libqt6dbus6 (>= 6.5), libqt6network6 (>= 6.5), qt6-qpa-plugins, libwayland-client0, libstdc++6, libc6")
-  set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qt6-wayland, xdg-desktop-portal, liblayershellqtinterface6")
+  if(TARGET pindesk_layershell)
+    set(PINDESK_MODULE_FILE "$<TARGET_FILE:pindesk_layershell>")
+  endif()
+  configure_file(packaging/linux/deb-dependencies.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/deb-dependencies.cmake.in @ONLY)
+  file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/deb-dependencies.cmake
+       INPUT ${CMAKE_CURRENT_BINARY_DIR}/deb-dependencies.cmake.in)
+  set(CPACK_PROJECT_CONFIG_FILE ${CMAKE_CURRENT_BINARY_DIR}/deb-dependencies.cmake)
   set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
   set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
 endif()

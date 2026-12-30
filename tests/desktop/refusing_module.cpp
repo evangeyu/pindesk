@@ -7,19 +7,19 @@
 #include <QtGlobal>
 
 namespace {
-bool attachPin(QWindow *, int, int, bool)
+bool attach(QWindow *, int, int, int)
 {
     static bool first = true;
     const bool accepted = first;
     first = false;
     return accepted;
 }
-void movePin(QWindow *, int, int) {}
+void move(QWindow *, int, int) {}
 bool attachOverlay(QWindow *)
 {
     return false;
 }
-const PinDeskLayerShellApi kApi{PINDESK_LAYER_SHELL_ABI, attachPin, movePin, attachOverlay};
+const PinDeskLayerShellApi kApi{PINDESK_LAYER_SHELL_ABI, attach, move, attachOverlay};
 }  // namespace
 
 extern "C" Q_DECL_EXPORT const PinDeskLayerShellApi *pindesk_layer_shell_api()

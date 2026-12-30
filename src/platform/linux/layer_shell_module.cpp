@@ -16,13 +16,14 @@ using LayerWindow = LayerShellQt::Window;
 // selection out of the open / close animations meant for ordinary application windows.
 const QString kScope = QStringLiteral("utility");
 
-bool attachPin(QWindow *window, int x, int y, bool passive)
+bool attach(QWindow *window, int x, int y, int flags)
 {
+    const bool passive = flags & PINDESK_LAYER_PASSIVE;
     LayerWindow *layer = LayerWindow::get(window);
     if (!layer)
         return false;
     layer->setScreenConfiguration(LayerWindow::ScreenFromQWindow);  // the output is the QWindow's screen
-    layer->setLayer(LayerWindow::LayerTop);
+    layer->setLayer(flags & PINDESK_LAYER_PANEL ? LayerWindow::LayerOverlay : LayerWindow::LayerTop);
     layer->setScope(kScope);
     layer->setAnchors(LayerWindow::Anchors(LayerWindow::AnchorTop | LayerWindow::AnchorLeft));
     // -1: positioned against the whole output, not the work area. With 0 every pin would be
@@ -37,7 +38,7 @@ bool attachPin(QWindow *window, int x, int y, bool passive)
     return true;
 }
 
-void movePin(QWindow *window, int x, int y)
+void move(QWindow *window, int x, int y)
 {
     if (LayerWindow *layer = LayerWindow::get(window))
         layer->setMargins(QMargins(x, y, 0, 0));
@@ -60,7 +61,7 @@ bool attachOverlay(QWindow *window)
     return true;
 }
 
-const PinDeskLayerShellApi kApi{PINDESK_LAYER_SHELL_ABI, attachPin, movePin, attachOverlay};
+const PinDeskLayerShellApi kApi{PINDESK_LAYER_SHELL_ABI, attach, move, attachOverlay};
 
 }  // namespace
 

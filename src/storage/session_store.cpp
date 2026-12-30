@@ -37,18 +37,16 @@ bool ensurePrivateDir(const QString &path)
     return true;
 }
 
-// Qt answers "does not exist" also for what it is not allowed to look at, and lists a folder it
-// cannot read as an empty one. These two tell the difference.
 bool certainlyMissing(const QString &path)
 {
-    std::error_code error;
-    return std::filesystem::symlink_status(QFileInfo(path).filesystemFilePath(), error).type() == std::filesystem::file_type::not_found;
+    return presenceOf(path) == Presence::Missing;
 }
 
 struct ImageList {
     QStringList files;  // the files in the image folder that carry one of our names
     QString problem;    // why the list may be incomplete
 };
+// Qt lists a folder it cannot read as an empty one, so this does not use QDir.
 ImageList sessionImages(const QString &folder)
 {
     ImageList out;
@@ -57,8 +55,10 @@ ImageList sessionImages(const QString &folder)
     std::error_code error;
     std::filesystem::directory_iterator entry(QFileInfo(folder).filesystemFilePath(), error);
     for (; !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
+        // Exactly our name: a copy that somebody put there, like "<uuid>-copy.png", is not ours.
         const QFileInfo file(entry->path());
-        if (file.suffix() == QLatin1String("png") && !QUuid::fromString(file.completeBaseName()).isNull())
+        const QUuid id = QUuid::fromString(file.completeBaseName());
+        if (!id.isNull() && file.fileName() == idText(id) + QStringLiteral(".png"))
             out.files.append(file.absoluteFilePath());
     }
     if (error)
@@ -106,6 +106,19 @@ private:
 };
 
 }  // namespace
+
+Presence presenceOf(const QString &path)
+{
+    std::error_code error;
+    switch (std::filesystem::symlink_status(QFileInfo(path).filesystemFilePath(), error).type()) {
+    case std::filesystem::file_type::not_found:
+        return Presence::Missing;
+    case std::filesystem::file_type::none:
+        return Presence::Unknown;
+    default:
+        return Presence::There;
+    }
+}
 
 SessionStore::SessionStore(const QString &root, QObject *parent)
     : QObject(parent), m_root(root), m_lock(root + QStringLiteral("/session.lock"))
@@ -297,7 +310,7 @@ SessionStore::LoadResult SessionStore::load()
         s.image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
         Fields fields(o);
         constexpr double kFar = 1e6;  // beyond any desktop
-        s.baseSize = QSizeF(fields.number("baseWidth", 0, 0, kFar), fields.number("baseHeight", 0, 0, kFar));
+        s.baseSize = QSizeF(fields.number("baseWidth", 0, 1e-3, kFar), fields.number("baseHeight", 0, 1e-3, kFar));
         if (!(s.baseSize.width() > 0) || !(s.baseSize.height() > 0))
             s.baseSize = image.size();
         s.zoom = fields.number("zoom", 1.0, PinState::kMinZoom, PinState::kMaxZoom);
@@ -323,6 +336,7 @@ SessionStore::LoadResult SessionStore::load()
             kept.hidden.append(value);
     }
     m_kept = kept;
+    m_savedPins = int(seen.size());
     QMutexLocker lock(&m_mutex);
     m_ours = seen;
     return out;
@@ -450,6 +464,8 @@ void SessionStore::writeNow(const Snapshot &snapshot, const Kept &kept, quint64 
         return;
     }
 
+    m_savedPins = int(current.size());
+
     // Only after the index no longer refers to them: remove the images of closed pins. Files
     // this store knows nothing about are left alone, whatever they are called.
     int leftover = 0;
@@ -518,6 +534,7 @@ SessionStore::Cleared SessionStore::clear(QString *error)
     QDir().rmdir(m_root + QStringLiteral("/session"));
 
     m_kept = {};
+    m_savedPins = 0;
     m_access = Access::Unopened;
     {
         QMutexLocker lock(&m_mutex);

@@ -28,6 +28,10 @@
 
 namespace pd {
 
+// Qt answers "does not exist" also for what it is not allowed to look at. This tells the difference.
+enum class Presence { There, Missing, Unknown };
+Presence presenceOf(const QString &path);
+
 class SessionStore : public QObject
 {
     Q_OBJECT
@@ -67,10 +71,13 @@ public:
         Nothing,  // refused or failed before anything was removed: everything goes on as before
     };
     // Removes this application's session files, also protected ones, and invalidates queued writes.
+    // Only files with exactly the names it gives them, then the folders if nothing else is in them.
     Cleared clear(QString *error = nullptr);
     void flush();  // waits for queued writes
     // Why the pins are currently not (all) on disk; empty when everything is fine.
     QString lastError() const;
+    // How many pins the index on the disk brings back at the next start.
+    int savedPins() const { return m_savedPins.load(); }
 
     // Takes the folder without reading it. Used before the whole folder is deleted.
     bool lock(QString *error = nullptr);
@@ -109,6 +116,7 @@ private:
     Kept m_kept;                         // main thread only; the worker gets a copy
     QThreadPool m_pool;
     std::atomic<quint64> m_generation{0};
+    std::atomic<int> m_savedPins{0};
     mutable QMutex m_mutex;
     QString m_lastError;
     QSet<QUuid> m_ours;  // images loaded or written by this store, i.e. the ones it may remove

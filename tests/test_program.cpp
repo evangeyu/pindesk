@@ -285,6 +285,131 @@ private slots:
         QVERIFY2(result.out.contains(QStringLiteral("还有别的文件")), qPrintable(result.out));
     }
 
+    // Without seeing both the settings and the data nobody knows whether something would stay
+    // behind or is in use, so nothing is removed.
+    void purgeNeedsToSeeEverything_data()
+    {
+        QTest::addColumn<QString>("folder");
+        QTest::newRow("data") << QStringLiteral(".local/share/pindesk");
+        QTest::newRow("settings") << QStringLiteral(".config/pindesk");
+    }
+
+    void purgeNeedsToSeeEverything()
+    {
+        QFETCH(QString, folder);
+        Home home;
+        const auto program = home.start();
+        QVERIFY(program);
+        QCOMPARE(home.cli({"pin", "example.ppm"}).code, 0);
+        QTRY_COMPARE(home.savedPins().size(), 1);  // also while it still runs: its lock cannot be seen either
+        const QString settings = home.path(QStringLiteral(".config/pindesk/pindesk.conf"));
+        const auto usual = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner;
+        QVERIFY(QFile::setPermissions(home.path(folder), QFileDevice::Permissions()));
+        if (QFileInfo(home.path(folder)).isReadable()) {
+            QFile::setPermissions(home.path(folder), usual);
+            QSKIP("folder permissions do not apply here");
+        }
+        const Result refused = home.cli({"uninstall", "--purge"}, 102);
+        QFile::setPermissions(home.path(folder), usual);
+        QCOMPARE(refused.code, 1);
+        QVERIFY2(refused.err.contains(home.path(folder)), qPrintable(refused.err));
+        QVERIFY(QFile::exists(settings));
+        QCOMPARE(home.savedPins().size(), 1);
+        QCOMPARE(home.images().size(), 1);
+        QVERIFY(home.stop(*program));
+        QCOMPARE(home.cli({"uninstall", "--purge"}).code, 0);
+        QVERIFY(!QFile::exists(settings));
+        QVERIFY(!QDir(home.data()).exists());
+    }
+
+    void purgeDoesNotFollowALinkToOtherFiles()
+    {
+        Home home;
+        const auto program = home.start();
+        QVERIFY(program);
+        QCOMPARE(home.cli({"pin", "example.ppm"}).code, 0);
+        QVERIFY(home.stop(*program));
+        QVERIFY(QDir().rename(home.data("/session"), home.path("elsewhere")));
+        QVERIFY(QFile::link(home.path("elsewhere"), home.data("/session")));
+        QVERIFY(QDir().mkpath(home.path("elsewhere/photos")));
+        const QStringList others{"elsewhere/notes.txt", "elsewhere/photos/a.png", "elsewhere/v1/readme", "elsewhere/v1/images/b.png"};
+        for (const QString &other : others)
+            home.write(other, "keep");
+        home.cli({"uninstall", "--purge"});
+        for (const QString &other : others)
+            QCOMPARE(home.read(other), QByteArray("keep"));
+    }
+
+    void aLastCloseThatWasNotSavedIsReported()
+    {
+        Home home;
+        auto program = home.start();
+        QVERIFY(program);
+        QCOMPARE(home.cli({"pin", "example.ppm"}).code, 0);
+        QTRY_COMPARE(home.savedPins().size(), 1);
+        const QString folder = home.data("/session");
+        const auto usual = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner;
+        QVERIFY(QFile::setPermissions(folder, QFileDevice::Permissions()));
+        if (QFileInfo(folder).isReadable()) {
+            QFile::setPermissions(folder, usual);
+            QSKIP("folder permissions do not apply here");
+        }
+        QCOMPARE(home.cli({"close", "all"}).code, 0);
+        const Result quit = home.cli({"quit"});
+        const bool ended = program->waitForFinished(8000);
+        QFile::setPermissions(folder, usual);
+        QVERIFY(ended);
+        QVERIFY2(quit.err.contains(QStringLiteral("下次启动时可能又会出现")), qPrintable(quit.err));
+
+        // Closed and saved, there is nothing to say.
+        program = home.start();
+        QVERIFY(program);
+        QCOMPARE(home.pins().size(), 1);
+        QCOMPARE(home.cli({"close", "all"}).code, 0);
+        const Result quiet = home.cli({"quit"});
+        QVERIFY(program->waitForFinished(8000));
+        QCOMPARE(quiet.code, 0);
+        QVERIFY2(quiet.err.isEmpty(), qPrintable(quiet.err));
+    }
+
+    void aPlaceOutsideTheScreenIsCorrected()
+    {
+        Home home;
+        auto program = home.start();
+        QVERIFY(program);
+        QCOMPARE(home.cli({"pin", "example.ppm"}).code, 0);
+        QVERIFY(home.stop(*program));
+        const QByteArray saved = home.read(home.index());
+        for (const QPoint &place : {QPoint(-900000, 40), QPoint(40, 900000), QPoint(900000, -900000), QPoint(60, 70)}) {
+            for (const bool withScreen : {true, false}) {
+                QJsonObject root = QJsonDocument::fromJson(saved).object();
+                QJsonObject pin = root.value(QStringLiteral("pins")).toArray().at(0).toObject();
+                pin.insert(QStringLiteral("x"), place.x());
+                pin.insert(QStringLiteral("y"), place.y());
+                pin.remove(QStringLiteral("nx"));
+                pin.remove(QStringLiteral("ny"));
+                if (!withScreen) {
+                    pin.remove(QStringLiteral("screenWidth"));
+                    pin.remove(QStringLiteral("screenHeight"));
+                }
+                root.insert(QStringLiteral("pins"), QJsonArray{pin});
+                home.write(home.index(), QJsonDocument(root).toJson());
+                program = home.start();
+                QVERIFY(program);
+                const QJsonObject shown = QJsonDocument::fromJson(home.cli({"list", "--json"}).out.toUtf8()).object()
+                                              .value(QStringLiteral("pins")).toArray().at(0).toObject();
+                QVERIFY(home.stop(*program));
+                const QRect rect(shown.value(QStringLiteral("x")).toInt(), shown.value(QStringLiteral("y")).toInt(),
+                                 shown.value(QStringLiteral("width")).toInt(), shown.value(QStringLiteral("height")).toInt());
+                const QRect seen = rect.intersected(QRect(0, 0, 800, 800));  // the offscreen display
+                QVERIFY2(seen.width() >= 16 && seen.height() >= 16,
+                         qPrintable(QStringLiteral("%1,%2 -> %3,%4").arg(place.x()).arg(place.y()).arg(rect.x()).arg(rect.y())));
+                if (place == QPoint(60, 70))
+                    QCOMPARE(rect.topLeft(), place);  // a good one is not touched
+            }
+        }
+    }
+
     void anImageFolderThatCannotBeRead()
     {
         Home home;

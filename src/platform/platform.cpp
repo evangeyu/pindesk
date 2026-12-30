@@ -14,6 +14,8 @@
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
+#include <QDBusMessage>
+#include <QDBusReply>
 #endif
 
 #if defined(PINDESK_HAVE_WAYLAND_CLIENT)
@@ -54,6 +56,19 @@ SessionInfo sessionInfo()
     info.windows = true;
 #endif
     return info;
+}
+
+QString activeScreenName()
+{
+#ifdef Q_OS_LINUX
+    QDBusMessage call = QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"), QStringLiteral("/KWin"),
+                                                       QStringLiteral("org.kde.KWin"), QStringLiteral("activeOutputName"));
+    call.setAutoStartService(false);
+    const QDBusReply<QString> reply = QDBusConnection::sessionBus().call(call, QDBus::Block, 300);
+    if (reply.isValid())
+        return reply.value();
+#endif
+    return {};
 }
 
 void installDisplaySync()

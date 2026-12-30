@@ -2,23 +2,102 @@
 // SPDX-License-Identifier: MIT
 #include "ui/manage_panel.h"
 
+#include "core/geometry.h"
+#include "platform/window_backend.h"
+
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QListWidget>
+#include <QMouseEvent>
+#include <QPainter>
 #include <QPushButton>
+#include <QScreen>
+#include <QStyle>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace pd {
 
-ManagePanel::ManagePanel(PinManager *pins, QWidget *parent) : QWidget(parent), m_pins(pins)
+namespace {
+constexpr int kTitleReach = 60;  // part of the title bar that must stay on the screen
+
+// Covers everything below it with nothing: the window becomes invisible but stays there.
+class Curtain : public QWidget
+{
+public:
+    using QWidget::QWidget;
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.fillRect(rect(), Qt::transparent);
+    }
+};
+
+class Grip : public QWidget
+{
+public:
+    explicit Grip(QWidget *parent) : QWidget(parent)
+    {
+        setFixedSize(16, 16);
+        setCursor(Qt::SizeFDiagCursor);
+        setToolTip(QStringLiteral("拖动调整大小"));
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(palette().color(QPalette::Mid), 1.2));
+        for (int d : {4, 8, 12})
+            p.drawLine(QPointF(width() - d, height() - 2), QPointF(width() - 2, height() - d));
+    }
+};
+}  // namespace
+
+ManagePanel::ManagePanel(PinManager *pins, WindowBackend *backend, QScreen *screen, const QSize &size)
+    : QWidget(nullptr), m_pins(pins), m_backend(backend), m_screen(screen),
+      m_drag(this, backend,
+             {true, [this](const QPoint &pos, const QSize &area) { return reachable(pos, area); },
+              [this]() -> GhostDrag::Paint {
+                  return [picture = m_carried](QPainter &p, double) { p.drawPixmap(0, 0, picture); };
+              },
+              [this] {
+                  m_curtain->setGeometry(rect());
+                  m_curtain->raise();
+                  m_curtain->show();
+                  repaint();
+              }})
 {
     setWindowTitle(QStringLiteral("PinDesk · 贴图管理"));
-    resize(560, 420);
 
     auto *layout = new QVBoxLayout(this);
+    m_title = new QWidget;
+    auto *title = new QHBoxLayout(m_title);
+    title->setContentsMargins(2, 0, 0, 0);
+    auto *caption = new QLabel(windowTitle());
+    QFont bold = caption->font();
+    bold.setBold(true);
+    caption->setFont(bold);
+    caption->setAttribute(Qt::WA_TransparentForMouseEvents);
+    auto *close = new QToolButton;
+    close->setIcon(style()->standardIcon(QStyle::SP_TitleBarCloseButton));
+    close->setAutoRaise(true);
+    close->setFocusPolicy(Qt::NoFocus);
+    close->setToolTip(QStringLiteral("关闭这个窗口（Esc），贴图不受影响"));
+    connect(close, &QToolButton::clicked, this, &QWidget::hide);
+    title->addWidget(caption, 1);
+    title->addWidget(close);
+    m_title->installEventFilter(this);
+    layout->addWidget(m_title);
     auto *top = new QHBoxLayout;
     auto *capture = new QPushButton(QStringLiteral("截图并贴图"));
     auto *paste = new QPushButton(QStringLiteral("粘贴为贴图"));
@@ -90,16 +169,148 @@ ManagePanel::ManagePanel(PinManager *pins, QWidget *parent) : QWidget(parent), m
         emit revealPinRequested(QUuid::fromString(item->data(Qt::UserRole).toString()));
     });
 
-    const QList<QWidget *> parts = findChildren<QWidget *>();
-    for (QWidget *part : parts)
-        part->installEventFilter(this);
-    installEventFilter(this);
-
     if (m_pins) {
         connect(m_pins, &PinManager::added, this, &ManagePanel::refresh);
         connect(m_pins, &PinManager::removed, this, &ManagePanel::refresh);
         connect(m_pins, &PinManager::visibilityChanged, this, &ManagePanel::refresh);
     }
+
+    m_grip = new Grip(this);
+    m_grip->installEventFilter(this);
+    m_curtain = new Curtain(this);
+    m_curtain->hide();
+
+    const bool layer = m_backend->layerShell();
+    resize(size.isEmpty() ? QSize(560, layer ? 450 : 420) : size);
+    fitScreen();
+    if (m_screen) {
+        const QSize area = m_screen->geometry().size();
+        m_pos = reachable(QPoint((area.width() - width()) / 2, (area.height() - height()) / 2), area);
+    }
+    setAttribute(Qt::WA_TranslucentBackground, layer);  // for the curtain; to be said before the window exists
+    m_ownFrame = m_backend->preparePanel(this, m_screen, m_pos);
+    if (layer && !m_ownFrame) {
+        setAttribute(Qt::WA_TranslucentBackground, false);
+        setAttribute(Qt::WA_NoSystemBackground, false);
+    }
+    m_title->setVisible(m_ownFrame);
+    m_grip->setVisible(m_ownFrame);
+    if (m_ownFrame && m_screen)
+        connect(m_screen, &QScreen::geometryChanged, this, &ManagePanel::fitScreen);
+}
+
+// The title bar never leaves the screen: without it the window could not be fetched back.
+QPoint ManagePanel::reachable(const QPoint &pos, const QSize &area) const
+{
+    const QPoint to = clampTopLeft(pos, size(), QRect(QPoint(0, 0), area), kTitleReach);
+    return QPoint(to.x(), std::max(0, to.y()));
+}
+
+// Never larger than its screen, or its lower edge and the corner to resize it could not be reached.
+void ManagePanel::fitScreen()
+{
+    if (!m_screen)
+        return;
+    const QSize area = m_screen->geometry().size();
+    resize(size().boundedTo(area));  // the layout keeps the least size it needs
+    m_pos = reachable(m_pos, area);
+    if (m_ownFrame) {
+        m_backend->movePin(this, m_screen, m_pos);
+        update();
+    }
+}
+
+QRect ManagePanel::placeInScreen() const
+{
+    if (m_ownFrame)
+        return QRect(m_pos, size());
+    return frameGeometry().translated(-screen()->geometry().topLeft());
+}
+
+void ManagePanel::moveInScreen(const QPoint &topLeft)
+{
+    QScreen *on = panelScreen();
+    if (!on)
+        return;
+    const QPoint to = reachable(topLeft, on->geometry().size());
+    if (to == placeInScreen().topLeft())
+        return;
+    m_pos = to;
+    m_backend->movePin(this, on, to);
+    if (m_ownFrame && isVisible())
+        repaint();  // the new place takes effect with the next commit of the surface
+}
+
+void ManagePanel::onTitleMouse(QEvent *event)
+{
+    auto *mouse = static_cast<QMouseEvent *>(event);
+    const QPointF at = m_title->mapTo(this, mouse->position());
+    if (event->type() == QEvent::MouseButtonPress && mouse->button() == Qt::LeftButton) {
+        m_pressed = true;
+        m_grab = at;
+    } else if (event->type() == QEvent::MouseMove && m_pressed && m_screen) {
+        if (!m_drag.active()) {
+            if ((at - m_grab).manhattanLength() < 4)
+                return;
+            m_carried = grab();  // now: once a ghost shows, this window is invisible
+            m_drag.start(m_screen, m_pos, m_grab);
+        }
+        m_drag.moveTo(at);
+    } else if (event->type() == QEvent::MouseButtonRelease && mouse->button() == Qt::LeftButton) {
+        dropTitle();
+    }
+}
+
+void ManagePanel::dropTitle()
+{
+    m_pressed = false;
+    if (!m_drag.active())
+        return;
+    const GhostDrag::Place place = m_drag.finish();
+    m_curtain->hide();
+    if (place.screen && place.screen != m_screen) {
+        emit droppedOnScreen(place.screen, place.pos, m_drag.take());
+    } else if (place.screen) {
+        moveInScreen(place.pos);
+        repaint();
+        m_backend->sync();  // it is in place before its ghost goes
+    }
+    m_drag.removeAll();
+}
+
+void ManagePanel::onGripMouse(QEvent *event)
+{
+    // The top left corner stays, so positions inside the window do not change with its size.
+    auto *mouse = static_cast<QMouseEvent *>(event);
+    const QPointF at = m_grip->mapTo(this, mouse->position());
+    if (event->type() == QEvent::MouseButtonPress && mouse->button() == Qt::LeftButton) {
+        m_grab = at;
+        m_grabSize = size();
+    } else if (event->type() == QEvent::MouseMove && (mouse->buttons() & Qt::LeftButton) && m_screen) {
+        const QSize room = m_screen->geometry().size() - QSize(std::max(0, m_pos.x()), std::max(0, m_pos.y()));
+        const QPoint by = (at - m_grab).toPoint();
+        resize((m_grabSize + QSize(by.x(), by.y())).boundedTo(room).expandedTo(minimumSizeHint()));
+    }
+}
+
+void ManagePanel::paintEvent(QPaintEvent *event)
+{
+    if (!m_ownFrame) {
+        QWidget::paintEvent(event);
+        return;
+    }
+    QPainter p(this);
+    p.setCompositionMode(QPainter::CompositionMode_Source);
+    p.fillRect(rect(), palette().window());
+    p.setPen(palette().color(QPalette::Mid));
+    p.drawRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5));
+}
+
+void ManagePanel::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    m_grip->move(width() - m_grip->width() - 1, height() - m_grip->height() - 1);
+    m_grip->raise();
 }
 
 void ManagePanel::setStatusText(const QString &text)
@@ -158,17 +369,34 @@ void ManagePanel::showEvent(QShowEvent *event)
 void ManagePanel::hideEvent(QHideEvent *event)
 {
     QWidget::hideEvent(event);
-    emit frontChanged(false);
+    cancelDrag();  // e.g. a capture takes it away in the middle of one
+}
+
+// The window stays where it was.
+void ManagePanel::cancelDrag()
+{
+    m_pressed = false;
+    if (m_drag.active())
+        m_drag.finish();
+    m_curtain->hide();
+    if (isVisible())
+        repaint();
+    m_drag.removeAll();
 }
 
 bool ManagePanel::eventFilter(QObject *watched, QEvent *event)
 {
-    if (event->type() == QEvent::MouseButtonPress) {
-        emit used();
-    } else if (event->type() == QEvent::KeyPress) {
-        const int key = static_cast<QKeyEvent *>(event)->key();
-        if (key != Qt::Key_Escape && key != Qt::Key_Control && key != Qt::Key_Shift && key != Qt::Key_Alt && key != Qt::Key_Meta)
-            emit used();
+    switch (event->type()) {
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseMove:
+    case QEvent::MouseButtonRelease:
+        if (watched == m_title || watched == m_grip) {
+            watched == m_title ? onTitleMouse(event) : onGripMouse(event);
+            return true;
+        }
+        break;
+    default:
+        break;
     }
     return QWidget::eventFilter(watched, event);
 }
@@ -210,8 +438,6 @@ void ManagePanel::rebuild()
 void ManagePanel::changeEvent(QEvent *event)
 {
     QWidget::changeEvent(event);
-    if (event->type() == QEvent::ActivationChange)
-        emit frontChanged(isActiveWindow());
     if (event->type() == QEvent::ActivationChange && isActiveWindow() && m_pastePending) {
         m_pastePending = false;
         m_hint->hide();
@@ -221,7 +447,10 @@ void ManagePanel::changeEvent(QEvent *event)
 
 void ManagePanel::keyPressEvent(QKeyEvent *event)
 {
-    if (event->matches(QKeySequence::Paste)) {
+    if (m_drag.active()) {
+        if (event->key() == Qt::Key_Escape)
+            cancelDrag();
+    } else if (event->matches(QKeySequence::Paste)) {
         m_pastePending = false;
         m_hint->hide();
         emit pasteRequested();
