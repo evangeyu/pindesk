@@ -1,0 +1,10 @@
+[PinDesk (Claude) pins keep above]
+Description=PinDesk (Claude) pins keep above
+above=true
+aboverule=2
+title=PinDesk-Pin
+titlematch=2
+wmclass=io.github.pindesk_claude
+wmclassmatch=1
+skiptaskbar=true
+skiptaskbarrule=2

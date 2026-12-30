@@ -1,0 +1,287 @@
+// pindesk-claude: capture a region of the screen and keep it on the desktop.
+#include "app/cli.h"
+#include "app/controller.h"
+#include "app/ipc.h"
+#include "platform/platform.h"
+
+#include <QApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLockFile>
+#include <QProcess>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTextStream>
+#include <QThread>
+#include <QTimer>
+
+#ifndef PINDESK_VERSION
+#define PINDESK_VERSION "0.0.0"
+#endif
+
+namespace {
+
+void print(const pd::ipc::Reply &reply)
+{
+    if (!reply.out.isEmpty())
+        QTextStream(stdout) << reply.out << Qt::endl;
+    if (!reply.err.isEmpty())
+        QTextStream(stderr) << reply.err << Qt::endl;
+}
+
+void setIdentity()
+{
+    // Separate from other builds of the same plan, so they can run side by side.
+    QCoreApplication::setOrganizationName(QStringLiteral("pinscrap-claude"));
+    QCoreApplication::setApplicationName(QStringLiteral("pindesk-claude"));
+    QCoreApplication::setApplicationVersion(QStringLiteral(PINDESK_VERSION));
+}
+
+QJsonObject doctorOfMainProcess(const QString &cwd, int timeoutMs)
+{
+    const pd::ipc::Reply reply = pd::ipc::send({QStringLiteral("doctor"), QStringLiteral("--json")}, cwd, timeoutMs);
+    return reply.delivered ? QJsonDocument::fromJson(reply.out.toUtf8()).object() : QJsonObject();
+}
+
+// Launcher entry, start at login, and a running main process: everything in one go.
+int runInstall(const pd::Command &command, const QString &cwd)
+{
+    QTextStream out(stdout);
+    QTextStream err(stderr);
+    QString message;
+    if (!pd::platform::installDesktopEntry(&message)) {
+        err << message << Qt::endl;
+        return 1;
+    }
+    out << QStringLiteral("已安装启动器条目：%1").arg(pd::platform::desktopEntryPath()) << Qt::endl;
+
+    int code = 0;
+    if (command.noAutostart) {
+        if (pd::platform::autostartEnabled())
+            out << QStringLiteral("登录时自动启动：保持已有设置（%1）").arg(pd::platform::autostartEntryPath()) << Qt::endl;
+    } else if (pd::platform::setAutostart(true, &message)) {
+        out << message << Qt::endl;
+    } else {
+        err << message << Qt::endl;
+        code = 1;
+    }
+
+    // A main process that is already running keeps its pins: it only looks again.
+    const pd::ipc::Reply reload = pd::ipc::send({QStringLiteral("reload")}, cwd, 5000);
+    if (reload.delivered && reload.code == 0) {
+        out << QStringLiteral("常驻进程已在运行，已让它重新读取授权和快捷键") << Qt::endl;
+    } else {
+        if (reload.delivered) {
+            // An older build is running; it has to make room for this one.
+            pd::ipc::send({QStringLiteral("quit")}, cwd, 5000);
+            QThread::msleep(800);
+        }
+        QProcess daemon;
+        daemon.setProgram(QCoreApplication::applicationFilePath());
+        daemon.setArguments({QStringLiteral("background")});
+        daemon.setStandardInputFile(QProcess::nullDevice());
+        daemon.setStandardOutputFile(QProcess::nullDevice());
+        daemon.setStandardErrorFile(QProcess::nullDevice());
+        if (!daemon.startDetached()) {
+            err << QStringLiteral("无法启动常驻进程：%1").arg(daemon.errorString()) << Qt::endl;
+            return 1;
+        }
+    }
+
+    // Wait until the main process answers and the desktop has replied about the shortcuts.
+    QElapsedTimer waited;
+    waited.start();
+    QJsonObject doctor;
+    while (waited.elapsed() < 15000) {
+        doctor = doctorOfMainProcess(cwd, 2000);
+        if (!doctor.isEmpty() && doctor.value(QStringLiteral("shortcutState")).toString() != QLatin1String("starting"))
+            break;
+        QThread::msleep(150);
+    }
+    if (doctor.isEmpty()) {
+        err << QStringLiteral("常驻进程没有应答，请直接运行 pindesk-claude 查看原因") << Qt::endl;
+        return 1;
+    }
+    if (!reload.delivered || reload.code != 0)
+        out << QStringLiteral("已启动常驻进程（托盘里有图标）") << Qt::endl;
+    out << QStringLiteral("快捷键：%1").arg(doctor.value(QStringLiteral("shortcuts")).toString()) << Qt::endl;
+    if (doctor.value(QStringLiteral("shortcutsJustBound")).toBool())
+        out << QStringLiteral("这是第一次注册：KDE 会打开一次快捷键设置页，可以在那里直接改键") << Qt::endl;
+    out << QStringLiteral("卸载：pindesk-claude uninstall") << Qt::endl;
+    return code;
+}
+
+int runUninstall(const pd::Command &command, const QString &cwd)
+{
+    QTextStream out(stdout);
+    QTextStream err(stderr);
+    int code = 0;
+
+    if (pd::ipc::send({QStringLiteral("quit")}, cwd, 5000).delivered) {
+        QElapsedTimer waited;
+        waited.start();
+        bool gone = false;
+        while (!gone && waited.elapsed() < 8000) {
+            QThread::msleep(150);
+            QLockFile probe(pd::ipc::lockFilePath());
+            probe.setStaleLockTime(0);
+            gone = probe.tryLock(0);
+        }
+        if (gone) {
+            out << QStringLiteral("已退出常驻进程") << Qt::endl;
+        } else {
+            err << QStringLiteral("常驻进程没有退出") << Qt::endl;
+            code = 1;
+        }
+    }
+
+    QString message;
+    if (pd::platform::setAutostart(false, &message)) {
+        if (!message.startsWith(QStringLiteral("没有")))
+            out << message << Qt::endl;
+    } else {
+        err << message << Qt::endl;
+        code = 1;
+    }
+    if (pd::platform::uninstallDesktopEntry(&message)) {
+        out << message << Qt::endl;
+    } else {
+        err << message << Qt::endl;
+        code = 1;
+    }
+    if (pd::platform::forgetDesktopShortcuts(&message)) {
+        if (!message.isEmpty())
+            out << message << Qt::endl;
+    } else {
+        err << message << Qt::endl;
+        code = 1;
+    }
+
+    const QString settingsFile = QSettings().fileName();
+    const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (command.purge) {
+        // Only what this program wrote itself: its settings file and its own data folder.
+        if (QFile::exists(settingsFile) && QFile::remove(settingsFile))
+            out << QStringLiteral("已删除设置：%1").arg(settingsFile) << Qt::endl;
+        QDir().rmdir(QFileInfo(settingsFile).absolutePath());  // only when empty
+        if (!dataDir.isEmpty() && QDir(dataDir).exists() && QDir(dataDir).removeRecursively())
+            out << QStringLiteral("已删除保存的会话：%1").arg(dataDir) << Qt::endl;
+        QDir().rmdir(QFileInfo(dataDir).absolutePath());
+    } else if (QFile::exists(settingsFile) || QDir(dataDir).exists()) {
+        out << QStringLiteral("设置和保存的会话没有动（uninstall --purge 会一并删除）") << Qt::endl;
+    }
+    return code;
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    QStringList arguments;
+    for (int i = 1; i < argc; ++i)
+        arguments.append(QString::fromLocal8Bit(argv[i]));
+    const pd::Command command = pd::parseCommand(arguments);
+    const QString workingDirectory = QDir::currentPath();
+
+    if (command.kind == pd::Command::Kind::Invalid) {
+        QTextStream(stderr) << command.error << "\n\n" << pd::helpText();
+        return 2;
+    }
+    if (command.kind == pd::Command::Kind::Help) {
+        QTextStream(stdout) << pd::helpText();
+        return 0;
+    }
+    if (command.kind == pd::Command::Kind::Version) {
+        QTextStream(stdout) << "pindesk-claude " << PINDESK_VERSION << Qt::endl;
+        return 0;
+    }
+    setIdentity();
+
+    // First try to hand the command to a running main process. No display is needed for that.
+    {
+        QCoreApplication core(argc, argv);
+        if (command.kind == pd::Command::Kind::Install)
+            return runInstall(command, workingDirectory);
+        if (command.kind == pd::Command::Kind::Uninstall)
+            return runUninstall(command, workingDirectory);
+        if (command.kind == pd::Command::Kind::InstallDesktop || command.kind == pd::Command::Kind::UninstallDesktop) {
+            QString message;
+            const bool ok = command.kind == pd::Command::Kind::InstallDesktop ? pd::platform::installDesktopEntry(&message)
+                                                                               : pd::platform::uninstallDesktopEntry(&message);
+            QTextStream(ok ? stdout : stderr) << message << Qt::endl;
+            return ok ? 0 : 1;
+        }
+        const pd::ipc::Reply reply = pd::ipc::send(arguments, workingDirectory, 5000);
+        if (reply.delivered) {
+            print(reply);
+            return reply.code;
+        }
+        const bool standalone = command.kind == pd::Command::Kind::Doctor || command.kind == pd::Command::Kind::ClearSession;
+        if (!command.canStartMainProcess() && !standalone) {
+            QTextStream(stderr) << QStringLiteral("pindesk-claude 没有在运行") << Qt::endl;
+            return 3;
+        }
+    }
+
+    QApplication app(argc, argv);
+    QApplication::setQuitOnLastWindowClosed(false);
+    QGuiApplication::setDesktopFileName(QStringLiteral("io.github.pindesk_claude"));
+    QApplication::setApplicationDisplayName(QStringLiteral("PinDesk"));
+
+    if (command.kind == pd::Command::Kind::Doctor || command.kind == pd::Command::Kind::ClearSession) {
+        // Not running: answer from a short-lived instance without becoming the main process.
+        pd::Controller controller;
+        print(controller.execute(command, workingDirectory));
+        return 0;
+    }
+
+    // Two cold starts at the same moment: one takes the lock, the other waits and becomes a client.
+    QLockFile lock(pd::ipc::lockFilePath());
+    lock.setStaleLockTime(0);
+    if (!lock.tryLock(0)) {
+        QElapsedTimer waited;
+        waited.start();
+        while (waited.elapsed() < 6000) {
+            const pd::ipc::Reply reply = pd::ipc::send(arguments, workingDirectory, 5000);
+            if (reply.delivered) {
+                print(reply);
+                return reply.code;
+            }
+            QThread::msleep(100);
+        }
+        QTextStream(stderr) << QStringLiteral("另一个 pindesk-claude 正在启动，但没有应答") << Qt::endl;
+        return 1;
+    }
+
+    pd::Controller controller;
+    pd::ipc::Server server;
+    server.setHandler([&controller](const QStringList &args, const QString &cwd) {
+        const pd::Command remote = pd::parseCommand(args);
+        if (remote.kind == pd::Command::Kind::Invalid) {
+            pd::ipc::Reply reply;
+            reply.delivered = true;
+            reply.code = 2;
+            reply.err = remote.error;
+            return reply;
+        }
+        return controller.execute(remote, cwd);
+    });
+    QString error;
+    if (!server.listen(&error)) {
+        QTextStream(stderr) << QStringLiteral("无法建立进程间通信：%1").arg(error) << Qt::endl;
+        return 1;
+    }
+
+    controller.start();
+    if (command.kind != pd::Command::Kind::Background) {
+        QTimer::singleShot(0, &controller, [&controller, command, workingDirectory] {
+            const pd::ipc::Reply reply = controller.execute(command, workingDirectory);
+            print(reply);
+        });
+    }
+    return app.exec();
+}

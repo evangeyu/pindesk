@@ -1,0 +1,200 @@
+# PinDesk
+
+截一块屏幕，原位贴在桌面上，一直置顶，直到你关掉它。
+C++20 + Qt 6 Widgets + CMake，
+Linux（KDE Plasma Wayland 为主）和 Windows 共用一套代码。
+
+可执行文件叫 `pindesk-claude`，配置、会话、启动器条目都用自己的名字，可以和 SETUNA2 同时存在，互不读写。
+
+## 多显示器是怎么处理的
+
+Wayland 上的截图工具容易出现两个多显示器问题，这里的做法是从结构上避开它们：
+
+| 问题 | 原因 | 这里的做法 |
+| --- | --- | --- |
+| 只能在主屏幕截图 | 只在"鼠标所在的屏幕"开一个选区窗口，而 Wayland 不告诉程序鼠标在哪，于是总是落到主屏 | **每块显示器各开一个选区窗口**，不需要知道鼠标在哪，在哪块屏上拖就截哪块 |
+| 两块屏的内容挤在一块屏上再截 | 系统只给一张整桌面的图时，把整张图缩小显示在一块屏上 | **每块屏只显示自己的画面，原位、不缩放**；整图按显示器切开后分别显示；切不出来就交给系统自带的选区，绝不显示缩小的整桌面 |
+
+取图按下面的顺序尝试，`pindesk-claude doctor` 会报告实际用的是哪一种：
+
+1. **KWin 逐屏原生取图**（KDE Wayland）：每块屏各取一张原始分辨率的图，混合缩放（比如 1.0 + 1.475）下每块屏都是真实像素。
+   需要先运行一次 `pindesk-claude install` 让 KWin 授权。
+2. **Portal 整图按屏切分**（其他 Wayland 桌面，或 KWin 尚未授权时）：系统返回一张整桌面图，按各显示器的位置切开。
+   混合缩放时低缩放的那块屏是合成器放大过的画面，贴图尺寸正确但不是逐像素原图。
+3. **Qt 逐屏取图**（Windows、X11）：`QScreen::grabWindow` 每屏一张。
+
+## 构建
+
+Debian 13 上需要的包：
+
+```bash
+sudo apt install build-essential cmake ninja-build qt6-base-dev liblayershellqtinterface-dev
+```
+
+```bash
+cmake --preset linux-release
+```
+
+```bash
+cmake --build --preset linux-release
+```
+
+```bash
+ctest --preset linux-release
+```
+
+产物在 `build/linux-release/`：`pindesk-claude` 和 `libpindesk_layershell.so`（KDE 上让贴图置顶、可定位的可选模块，两者放在同一目录即可）。
+没有 LayerShellQt 的系统用 `linux-plain-windows` 预设，或者直接构建——找不到就自动只用普通窗口。
+
+打 deb 包（在 `build/linux-release` 里）：
+
+```bash
+cpack -G DEB
+```
+
+> 没有 root 权限装开发包时，可以把这些 deb 解包到一个目录，用
+> `cmake --preset linux-release -DCMAKE_PREFIX_PATH=<目录>/usr` 构建。
+
+Windows：装好 Qt 6（MSVC 版）后 `cmake --preset windows-release`、`cmake --build --preset windows-release`，`cpack -G NSIS` 出安装包。
+**Windows 部分只写了代码，没有在 Windows 上编译或运行过**，见文末"没有验证的部分"。
+
+## 安装和快捷键（KDE Plasma Wayland）
+
+一条命令装好：
+
+```bash
+build/linux-release/pindesk-claude install
+```
+
+它做四件事，做完会把结果和当前生效的按键打印出来：
+
+1. 在 `~/.local/share/applications/` 写入启动器条目。KWin 据此允许本程序逐屏取图，桌面也据此知道快捷键是谁的
+   （都是按可执行文件的路径认程序，所以换了安装位置要重新运行一次）。
+2. 设置登录时自动启动（`~/.config/autostart/`）。不想要就加 `--no-autostart`，以后也可以在托盘"选项"里开关。
+3. 启动常驻进程，托盘里出现图标。已经在运行的话不会重启，贴图都还在。
+4. 常驻进程向桌面注册全局快捷键：
+
+| 按键 | 作用 |
+| --- | --- |
+| Ctrl+Alt+1 | 截图并贴图 |
+| Ctrl+Alt+2 | 显示或隐藏全部贴图 |
+| Ctrl+Alt+V | 把剪贴板的图片贴出来 |
+| 没有默认按键 | 截图并复制（不贴图）、找回最近关闭的贴图、打开贴图管理窗口 |
+
+**改键**：系统设置 → 键盘 → 快捷键 → "PinDesk (Claude)"。第一次注册时 KDE 会自己打开这一页，
+可以当场改；以后每次启动沿用你在那里设的按键，不会再弹出。`pindesk-claude doctor` 会列出当前的按键。
+
+默认用 Ctrl+Alt+数字，是为了不占浏览器切换标签页的 Ctrl+1、Ctrl+2，也不和 SETUNA2 抢同一个键。
+想在第一次注册之前换默认键，在 `~/.config/pinscrap-claude/pindesk-claude.conf` 里写：
+
+```ini
+[shortcuts]
+capture=Meta+Shift+A
+toggle=none
+```
+
+`none` 表示不要默认键，`enabled=false` 表示完全不向桌面注册（那样仍可在系统设置里把快捷键绑到 `pindesk-claude capture` 等命令上）。
+
+卸载：
+
+```bash
+build/linux-release/pindesk-claude uninstall
+```
+
+退出常驻进程，删除启动器条目、自启动和 KDE 里保存的按键。加 `--purge` 连设置和保存的会话一起删。
+
+只想要其中一步时：`install-desktop` / `uninstall-desktop` 只管启动器条目，直接运行 `pindesk-claude` 只启动常驻进程
+（已有启动器条目时同样会注册快捷键）。
+
+## 操作
+
+截图时：
+
+- 在任意一块屏上拖动，松手就贴图。
+- 松手时按住 Shift：选区留在屏幕上可以微调——拖动移动、拖边角改大小、方向键每次移动 1 个源像素（Ctrl 为 10，Shift 为改大小），
+  Enter 贴图，Ctrl+C 只复制不贴，Esc 取消。
+- 单击不拖动不会产生贴图；Esc 或右键取消。
+- 已有的贴图默认先让开，不会被截进新图里。要把它们留在画面里用 `capture --include-pins`，或在托盘"选项"里打开。
+
+贴图上：
+
+- 左键拖动移动（可以拖到另一块屏）；滚轮缩放，鼠标下的那一点不动；Ctrl+0 还原；Shift+滚轮调透明度。
+- 双击收起成一小块（显示双击处附近的内容），再双击展开到原来的位置。
+- Ctrl+C 复制原图，Ctrl+S 另存，Esc 关闭；右键有完整菜单。
+- 关错了：`undo-close` 或托盘"撤销关闭"（保留最近 5 张，最多 64 MiB，只在内存里）。
+
+命令行（常驻进程在运行时，这些命令交给它执行）：
+
+| 命令 | 作用 |
+| --- | --- |
+| `capture [--copy] [--copy-only] [--include-pins]` | 框选并贴图 / 同时复制 / 只复制 / 让已有贴图留在画面里 |
+| `pin <图片>...`、`paste` | 把图片文件、剪贴板里的图片贴出来 |
+| `toggle` | 隐藏全部贴图；再按一次恢复刚才隐藏的那些（期间新建的贴图不受影响） |
+| `undo-close` | 找回最近关闭的一张 |
+| `manage` | 打开贴图管理窗口 |
+| `list [--json]`、`save <序号> <文件>`、`close <序号\|all>` | 列出、导出、关闭 |
+| `doctor [--json]` | 报告实际的取图方式、贴图窗口方式、各显示器和快捷键状态 |
+| `install [--no-autostart]`、`uninstall [--purge]` | 一次装好 / 全部卸掉，见上一节 |
+| `cancel`、`quit`、`clear-session`、`install-desktop`、`uninstall-desktop` | |
+
+退出码：0 成功，1 失败，2 用法错误，3 常驻进程没有运行，4 正在截图。
+
+"下次启动时恢复未关闭的贴图"默认关闭，在托盘"选项"里打开；数据在 `~/.local/share/pinscrap-claude/pindesk-claude/session/v1/`，
+`clear-session` 只删这里的文件，不动你导出的图片。
+
+## 贴图窗口的两种方式
+
+- **图层表面**（KDE Plasma Wayland，装了 LayerShellQt 时）：每张贴图是一个 layer-shell 表面，置顶、位置由程序决定，不需要任何 KWin 规则。
+- **普通窗口**（Windows、X11、其他 Wayland 桌面，或 `PINDESK_LAYER_SHELL=0`）：Windows 和 X11 上程序自己置顶和定位；
+  Wayland 上普通窗口不能自己定位也不能自己置顶，位置由桌面决定，置顶需要导入 `packaging/linux/PinDesk-Claude.kwinrule`
+  （系统设置 → 窗口管理 → 窗口规则 → 导入）。
+
+## 测试
+
+单元测试（`ctest`）覆盖坐标换算、整图按屏切分、贴图放置、贴图集合、会话读写、快捷键的按键写法、选区交互。
+
+桌面测试在一个**隔离的嵌套 KWin** 里跑，不碰真实桌面：自己的 D-Bus 会话、两块虚拟屏（1280×800@1.0 和 1280×800@1.5）、
+私有的 HOME。输入用 KWin 的 fake-input 协议注入，屏幕上实际显示的内容用 KWin 的截图接口读回来逐像素比对。
+
+```bash
+python3 tests/desktop/run_nested.py
+```
+
+```bash
+python3 tests/desktop/run_nested.py --restricted
+```
+
+```bash
+python3 tests/desktop/run_nested.py --real-portal
+```
+
+第一条是全部常规场景，取图门户和快捷键门户用一个模拟的服务代替，由测试扮演"桌面"（报告按键按下、改键）。
+第二条保留 KWin 的权限检查，验证"未授权时退回 Portal、`install-desktop` 之后获得授权"。
+第三条不用模拟服务：在嵌套会话里启动系统自己的 xdg-desktop-portal、KDE 的门户后端和快捷键服务，
+`install` 之后真的按下 Ctrl+Alt+1、Ctrl+Alt+2，再 `uninstall` 检查 KDE 里的按键已经清掉。
+需要 `kwin_wayland`、`kscreen-doctor`、`dbus-run-session` 和 python3 的 `dbus`、`gi` 模块。
+
+环境变量：`PINDESK_CAPTURE_BACKEND=kwin|portal|qt` 强制取图方式，`PINDESK_LAYER_SHELL=0|1` 强制贴图窗口方式。
+
+## 没有验证的部分
+
+- **Windows**：`src/platform/windows/` 和 CMake 里的 Windows 分支没有编译过，也没有运行过。
+- **X11**：没有运行过。
+- **真实 portal 的取图**：Portal 取图这条路是用一个模拟的 portal 服务测的（它返回嵌套 KWin 的整桌面图）；
+  真实的 KDE portal 返回的图是否就是这个形状，没有确认。全局快捷键和应用身份登记则用真实的 portal 测过（见上）。
+- **真实桌面会话**：自动化的逐像素比对都在嵌套的虚拟双屏里完成。实际的 2560×1440@1.0 + 3840×2160@1.475 双屏上
+  只手动截过几次图（两块屏都截过，走的是 KWin 逐屏取图）；`install`、全局快捷键、登录时自动启动没有在真实会话里运行过，
+  其中"登录后自动启动"这一步（要真的注销再登录）在嵌套环境里也无法测。
+- **KDE 以外的桌面**：GNOME 等桌面的快捷键门户（会先弹窗让用户确认）没有运行过。
+- **deb 包**：能生成、内容和依赖检查过，没有实际安装。
+
+## 已知限制
+
+- 一次只能在一块屏上框选，选区不能跨屏。
+- 图层表面只属于一块屏：把贴图拖过屏幕边界时会在另一块屏上重建，拖动在那一刻结束，再拖一次即可继续。
+- 拖动贴图时，贴图比鼠标最多慢一个鼠标事件（Wayland 不提供全局鼠标位置，只能靠相对位移推算）。
+- 用同一个启动器条目名：如果同时装了 deb 又对构建目录里的程序运行 `install`，用户级条目会盖住系统级的，
+  `/usr/bin` 里的那份就失去 KWin 授权。用 `uninstall` 删掉用户级条目即可恢复。
+- 全局快捷键由桌面保管，本程序只在第一次注册时提出默认键。默认键如果已被别的程序占用，KDE 会让那一项空着，
+  `doctor` 里显示为"还没有按键"，到系统设置里另选一个即可。
+- 没有启动器条目时不注册全局快捷键：桌面按启动器条目认程序，否则从终端启动时按键会被记到终端程序名下。

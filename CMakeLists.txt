@@ -1,0 +1,161 @@
+cmake_minimum_required(VERSION 3.22)
+project(PinDeskClaude VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+set(CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+
+if(MSVC)
+  add_compile_options(/utf-8 /permissive- /W3)
+else()
+  add_compile_options(-Wall -Wextra)
+endif()
+
+include(GNUInstallDirs)
+include(CTest)
+
+# QNativeInterface::QWaylandApplication needs Qt 6.5; development and testing used Qt 6.8.
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network)
+
+# --- core: images, geometry, the pin set, session files. Qt Core and Gui only. ---------
+add_library(pd_core STATIC
+  src/core/geometry.cpp
+  src/core/screen_layout.cpp
+  src/core/placement.cpp
+  src/core/pin_manager.cpp
+  src/core/shortcut_spec.cpp
+  src/storage/session_store.cpp
+)
+target_include_directories(pd_core PUBLIC src)
+target_link_libraries(pd_core PUBLIC Qt6::Gui)
+
+# --- ui: the same selection overlay and pin view on every platform. --------------------
+add_library(pd_ui STATIC
+  src/ui/selection_overlay.cpp
+  src/ui/selection_session.cpp
+  src/ui/pin_window.cpp
+  src/ui/manage_panel.cpp
+  src/platform/window_backend.cpp
+)
+target_link_libraries(pd_ui PUBLIC pd_core Qt6::Widgets)
+if(WIN32)
+  target_link_libraries(pd_ui PUBLIC dwmapi user32)
+endif()
+
+# --- the program ------------------------------------------------------------------------
+add_executable(pindesk-claude WIN32
+  src/app/main.cpp
+  src/app/cli.cpp
+  src/app/ipc.cpp
+  src/app/controller.cpp
+  src/platform/platform.cpp
+  src/platform/capture_backend.h
+  src/platform/qt/qt_screen_capture.cpp
+  resources/resources.qrc
+)
+target_link_libraries(pindesk-claude PRIVATE pd_ui Qt6::Network)
+target_compile_definitions(pindesk-claude PRIVATE PINDESK_VERSION="${PROJECT_VERSION}")
+install(TARGETS pindesk-claude RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+if(WIN32)
+  target_sources(pindesk-claude PRIVATE src/platform/windows/win_hotkeys.cpp)
+  qt_generate_deploy_app_script(TARGET pindesk-claude OUTPUT_SCRIPT deploy_script NO_UNSUPPORTED_PLATFORM_ERROR)
+  install(SCRIPT ${deploy_script})
+  if(MSVC)
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ${CMAKE_INSTALL_BINDIR})
+    include(InstallRequiredSystemLibraries)
+  endif()
+  set(CPACK_GENERATOR NSIS)
+  set(CPACK_NSIS_DISPLAY_NAME "PinDesk (Claude)")
+  set(CPACK_PACKAGE_EXECUTABLES pindesk-claude "PinDesk (Claude)")
+  set(CPACK_NSIS_MODIFY_PATH OFF)
+elseif(UNIX AND NOT APPLE)
+  find_package(Qt6 6.5 REQUIRED COMPONENTS DBus)
+  target_sources(pindesk-claude PRIVATE
+    src/platform/linux/kwin_capture.cpp
+    src/platform/linux/portal_bus.cpp
+    src/platform/linux/portal_capture.cpp
+    src/platform/linux/portal_shortcuts.cpp
+    src/platform/linux/layer_shell_backend.cpp
+    src/platform/linux/desktop_entry.cpp
+  )
+  target_link_libraries(pindesk-claude PRIVATE Qt6::DBus)
+
+  # One function of libwayland-client (wl_display_roundtrip) is used to know that the
+  # compositor has processed what was sent. Only the runtime library is needed.
+  find_library(PINDESK_WAYLAND_CLIENT NAMES wayland-client libwayland-client.so.0)
+  if(PINDESK_WAYLAND_CLIENT)
+    target_compile_definitions(pindesk-claude PRIVATE PINDESK_HAVE_WAYLAND_CLIENT)
+    target_link_libraries(pindesk-claude PRIVATE ${PINDESK_WAYLAND_CLIENT})
+  else()
+    message(WARNING "libwayland-client not found: captures on Wayland cannot wait for the compositor.")
+  endif()
+
+  # Optional module: per-pin layer surfaces on KDE Plasma. The program itself does not
+  # link LayerShellQt and falls back to ordinary windows when the module cannot be loaded.
+  option(PINDESK_LAYER_SHELL "Build the LayerShellQt module (pins stay on top on KDE Wayland)" ON)
+  set(PINDESK_MODULE_DIR ${CMAKE_INSTALL_FULL_LIBDIR}/pindesk-claude)
+  target_compile_definitions(pindesk-claude PRIVATE
+    PINDESK_MODULE_NAME="libpindesk_layershell.so"
+    PINDESK_MODULE_INSTALL_DIR="${PINDESK_MODULE_DIR}")
+  if(PINDESK_LAYER_SHELL)
+    find_package(LayerShellQt QUIET)
+    if(TARGET LayerShellQt::Interface)
+      add_library(pindesk_layershell MODULE src/platform/linux/layer_shell_module.cpp)
+      target_include_directories(pindesk_layershell PRIVATE src)
+      target_link_libraries(pindesk_layershell PRIVATE Qt6::Gui LayerShellQt::Interface)
+      set_target_properties(pindesk_layershell PROPERTIES AUTOMOC OFF)
+      add_dependencies(pindesk-claude pindesk_layershell)
+      install(TARGETS pindesk_layershell LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/pindesk-claude)
+    else()
+      message(WARNING "LayerShellQt not found: building with ordinary windows only.")
+    endif()
+  endif()
+
+  configure_file(packaging/linux/io.github.pindesk_claude.desktop.in
+                 ${CMAKE_CURRENT_BINARY_DIR}/io.github.pindesk_claude.desktop @ONLY)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/io.github.pindesk_claude.desktop
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+  install(FILES resources/pindesk-claude.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+  install(FILES packaging/linux/PinDesk-Claude.kwinrule DESTINATION ${CMAKE_INSTALL_DATADIR}/pindesk-claude)
+
+  set(CPACK_GENERATOR DEB)
+  set(CPACK_DEBIAN_PACKAGE_MAINTAINER "PinDesk (Claude build)")
+  set(CPACK_DEBIAN_PACKAGE_SECTION graphics)
+  set(CPACK_DEBIAN_PACKAGE_DEPENDS
+      "libqt6core6t64 (>= 6.5), libqt6gui6 (>= 6.5), libqt6widgets6 (>= 6.5), libqt6dbus6 (>= 6.5), libqt6network6 (>= 6.5), qt6-qpa-plugins, libwayland-client0, libstdc++6, libc6")
+  set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qt6-wayland, xdg-desktop-portal, liblayershellqtinterface6")
+  set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+  set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+endif()
+
+set(CPACK_PACKAGE_NAME "pindesk-claude")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "PinDesk (Claude build) - capture a region and keep it on the desktop")
+include(CPack)
+
+# --- tests ------------------------------------------------------------------------------
+if(BUILD_TESTING)
+  find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
+  function(pd_test name)
+    add_executable(${name} tests/${name}.cpp)
+    target_link_libraries(${name} PRIVATE ${ARGN} Qt6::Test)
+    add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  endfunction()
+  pd_test(test_geometry pd_core)
+  pd_test(test_screen_layout pd_core)
+  pd_test(test_pins pd_core)
+  pd_test(test_session pd_core)
+  pd_test(test_shortcuts pd_core)
+  pd_test(test_selection pd_ui)
+
+  if(UNIX AND NOT APPLE AND TARGET LayerShellQt::Interface)
+    # Helper for tests/desktop/run_nested.py: paints a known pattern on every screen.
+    add_executable(pindesk_test_pattern tests/desktop/pattern.cpp)
+    target_link_libraries(pindesk_test_pattern PRIVATE Qt6::Widgets LayerShellQt::Interface)
+  endif()
+endif()

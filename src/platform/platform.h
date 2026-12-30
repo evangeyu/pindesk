@@ -1,0 +1,57 @@
+// Chooses the pieces that fit the running desktop.
+#pragma once
+
+#include "platform/capture_backend.h"
+#include "platform/window_backend.h"
+
+#include <QList>
+#include <QString>
+#include <QStringList>
+
+#include <memory>
+
+namespace pd::platform {
+
+struct SessionInfo {
+    QString qtPlatform;    // QGuiApplication::platformName()
+    QString sessionType;   // XDG_SESSION_TYPE
+    QString desktop;       // XDG_CURRENT_DESKTOP
+    bool wayland = false;  // the Qt platform plugin in use is Wayland
+    bool waylandSession = false;  // the login session is Wayland (also true for an XWayland client)
+    bool windows = false;
+};
+SessionInfo sessionInfo();
+
+// Installs the display round trip used before reading the screen. Call once at start.
+void installDisplaySync();
+
+std::unique_ptr<WindowBackend> createWindowBackend(QStringList *notes);
+
+// In the order they are tried. PINDESK_CAPTURE_BACKEND=kwin|portal|qt forces one.
+QList<CaptureBackend *> createCaptureBackends(QObject *parent, bool removePortalFile, QStringList *notes);
+
+// How global shortcuts work here when this program does not register them itself.
+QString shortcutStatus();
+
+// The name under which the desktop knows this program (its launcher entry without ".desktop").
+QString desktopId();
+
+// Linux: a launcher entry for the running executable in the user's applications folder.
+// On KDE it is also what authorises direct per-screen capture through KWin, and it is
+// what lets the desktop file the global shortcuts under this program's name.
+QString desktopEntryPath();
+bool installDesktopEntry(QString *message);
+bool uninstallDesktopEntry(QString *message);
+// The entry the desktop would use: the user's own or one installed by a package. Empty when none.
+QString installedDesktopEntry();
+
+// Linux: start with the desktop session (an entry in the user's autostart folder).
+QString autostartEntryPath();
+bool autostartEnabled();
+bool setAutostart(bool on, QString *message);
+
+// Removes the key bindings the desktop saved for this program (KDE). Call after the
+// main process has exited; true when nothing is left.
+bool forgetDesktopShortcuts(QString *message);
+
+}  // namespace pd::platform

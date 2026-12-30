@@ -1,0 +1,134 @@
+#include "core/pin_manager.h"
+
+#include <QSignalSpy>
+#include <QTest>
+
+using namespace pd;
+
+static PinState pin(int w = 40, int h = 30)
+{
+    PinState s;
+    s.image = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
+    s.image.fill(Qt::red);
+    s.baseSize = QSizeF(w, h);
+    return s;
+}
+
+class TestPins : public QObject
+{
+    Q_OBJECT
+private slots:
+    void addCloseAndOrder()
+    {
+        PinManager pins;
+        QSignalSpy added(&pins, &PinManager::added);
+        QSignalSpy removed(&pins, &PinManager::removed);
+        const QUuid a = pins.add(pin());
+        const QUuid b = pins.add(pin());
+        const QUuid c = pins.add(pin());
+        QCOMPARE(pins.ids(), (QList<QUuid>{a, b, c}));
+        QCOMPARE(added.size(), 3);
+        QVERIFY(pins.close(b));
+        QVERIFY(!pins.close(b));
+        QCOMPARE(pins.ids(), (QList<QUuid>{a, c}));
+        QCOMPARE(removed.size(), 1);
+        QVERIFY(pins.find(b) == nullptr);
+    }
+
+    void modifyKeepsTheImageAndTheId()
+    {
+        PinManager pins;
+        const QUuid a = pins.add(pin());
+        QSignalSpy changed(&pins, &PinManager::changed);
+        QVERIFY(pins.modify(a, [](PinState &s) {
+            s.zoom = 2.0;
+            s.id = QUuid::createUuid();
+        }));
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(pins.find(a)->zoom, 2.0);
+        QCOMPARE(pins.find(a)->id, a);
+        QCOMPARE(pins.find(a)->image.size(), QSize(40, 30));  // zooming is a view property
+        QVERIFY(!pins.modify(QUuid::createUuid(), [](PinState &) {}));
+    }
+
+    void hideAllRemembersWhatItHid()
+    {
+        PinManager pins;
+        const QUuid a = pins.add(pin());
+        const QUuid b = pins.add(pin());
+        QVERIFY(pins.toggleAllHidden());
+        QVERIFY(pins.isUserHidden(a) && pins.isUserHidden(b));
+        // A pin created while the others are hidden is visible at once and not part of that group.
+        const QUuid c = pins.add(pin());
+        QVERIFY(!pins.isUserHidden(c));
+        // One of the hidden pins goes away meanwhile.
+        pins.close(a);
+        // The next toggle restores what is left of the group; nothing new gets hidden.
+        QVERIFY(!pins.toggleAllHidden());
+        QVERIFY(!pins.isUserHidden(b) && !pins.isUserHidden(c));
+        QVERIFY(!pins.anyUserHidden());
+    }
+
+    void toggleWithoutPinsDoesNothing()
+    {
+        PinManager pins;
+        QVERIFY(!pins.toggleAllHidden());
+        QVERIFY(!pins.anyUserHidden());
+    }
+
+    void undoCloseBringsBackImageAndView()
+    {
+        PinManager pins;
+        PinState s = pin(64, 48);
+        s.zoom = 1.5;
+        s.pos = QPoint(300, 200);
+        s.hasPos = true;
+        s.screenName = QStringLiteral("DP-1");
+        const QUuid a = pins.add(s);
+        pins.close(a);
+        QCOMPARE(pins.closedCount(), 1);
+        QUuid restored;
+        QVERIFY(pins.restoreLastClosed(&restored));
+        QCOMPARE(restored, a);
+        const PinState *back = pins.find(restored);
+        QVERIFY(back);
+        QCOMPARE(back->zoom, 1.5);
+        QCOMPARE(back->pos, QPoint(300, 200));
+        QCOMPARE(back->image.size(), QSize(64, 48));
+        QCOMPARE(pins.closedCount(), 0);
+        QVERIFY(!pins.restoreLastClosed());
+    }
+
+    void recentlyClosedIsLimitedByCountAndMemory()
+    {
+        PinManager pins;
+        QList<QUuid> ids;
+        for (int i = 0; i < 7; ++i)
+            ids.append(pins.add(pin()));
+        for (const QUuid &id : std::as_const(ids))
+            pins.close(id);
+        QCOMPARE(pins.closedCount(), PinManager::kMaxClosed);
+        // The newest closed pin comes back first.
+        QUuid restored;
+        QVERIFY(pins.restoreLastClosed(&restored));
+        QCOMPARE(restored, ids.last());
+
+        // 3 x 24 MiB exceeds the 64 MiB limit: only the newest two are kept.
+        PinManager big;
+        QList<QUuid> bigIds;
+        for (int i = 0; i < 3; ++i)
+            bigIds.append(big.add(pin(3072, 2048)));  // 3072*2048*4 = 24 MiB
+        for (const QUuid &id : std::as_const(bigIds))
+            big.close(id);
+        QCOMPARE(big.closedCount(), 2);
+        QVERIFY(big.closedBytes() <= PinManager::kMaxClosedBytes);
+
+        // Closing without the recycle step leaves nothing behind.
+        PinManager quiet;
+        quiet.close(quiet.add(pin()), false);
+        QCOMPARE(quiet.closedCount(), 0);
+    }
+};
+
+QTEST_APPLESS_MAIN(TestPins)
+#include "test_pins.moc"

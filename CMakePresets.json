@@ -1,0 +1,33 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "linux-release",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_INSTALL_PREFIX": "/usr" }
+    },
+    {
+      "name": "linux-plain-windows",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_INSTALL_PREFIX": "/usr", "PINDESK_LAYER_SHELL": "OFF" }
+    },
+    { "name": "windows-release", "inherits": "base" }
+  ],
+  "buildPresets": [
+    { "name": "linux-release", "configurePreset": "linux-release" },
+    { "name": "linux-plain-windows", "configurePreset": "linux-plain-windows" },
+    { "name": "windows-release", "configurePreset": "windows-release" }
+  ],
+  "testPresets": [
+    { "name": "linux-release", "configurePreset": "linux-release", "output": { "outputOnFailure": true } },
+    { "name": "linux-plain-windows", "configurePreset": "linux-plain-windows", "output": { "outputOnFailure": true } },
+    { "name": "windows-release", "configurePreset": "windows-release", "output": { "outputOnFailure": true } }
+  ]
+}

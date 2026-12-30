@@ -1,0 +1,92 @@
+// One pin = one small borderless window. The window only views a PinState;
+// moving, zooming, collapsing and transparency never change the image itself.
+#pragma once
+
+#include "core/geometry.h"
+#include "core/pin_manager.h"
+
+#include <QPointer>
+#include <QScreen>
+#include <QWidget>
+
+class QScreen;
+
+namespace pd {
+
+class WindowBackend;
+
+class PinWindow : public QWidget
+{
+    Q_OBJECT
+public:
+    static constexpr int kMinVisible = 24;     // part of a pin that must stay reachable
+    static QSizeF compactSize() { return QSizeF(160, 80); }
+
+    PinWindow(PinManager *pins, const QUuid &id, WindowBackend *backend, QScreen *screen);
+
+    QUuid id() const { return m_id; }
+    QScreen *pinScreen() const;
+    void applyGeometry();            // size and position from the state
+    void setWanted(bool visible);    // user-level show / hide
+    void setConcealed(bool on);      // temporary, while a capture reads the screen
+    bool isConcealed() const { return m_concealed; }
+    bool isShownToUser() const { return m_wanted && !m_concealed && isVisible(); }
+    void flash();
+
+signals:
+    void closeRequested(const QUuid &id);
+    void copyRequested(const QUuid &id, bool closeAfter);
+    void saveRequested(const QUuid &id);
+    void moveToScreenRequested(const QUuid &id, const QString &screenName, const QPoint &posInScreen);
+    void moveBesideRequested(const QUuid &id);
+    void hideAllRequested();
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void contextMenuEvent(QContextMenuEvent *event) override;
+    void enterEvent(QEnterEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+
+private:
+    const PinState *state() const { return m_pins ? m_pins->find(m_id) : nullptr; }
+    QRect screenBounds() const;      // the pin's screen, in pin coordinates (origin 0,0)
+    void dragTo(QMouseEvent *event, bool finalStep);
+    void toggleCompact(const QPointF &local);
+    void setZoom(double zoom, const QPointF &anchorLocal);
+    QPointF pointerPos(const QPointF &reported) const;
+    void surfaceMovedFrom(const QPoint &oldTopLeft);
+    void setOpacityValue(double opacity);
+    void applyOpacity();
+    void showMenu(const QPoint &globalPos, const QPointF &local);
+    QRectF closeButtonRect() const;
+    QRectF menuButtonRect() const;
+    bool buttonsVisible() const;
+
+    QPointer<PinManager> m_pins;
+    QUuid m_id;
+    WindowBackend *m_backend;
+    QPointer<QScreen> m_screen;
+    QSizeF m_viewSize;               // exact logical size of the drawn image
+    CompactLayout m_layout;
+    bool m_wanted = true;
+    bool m_concealed = false;
+    bool m_hover = false;
+    bool m_flash = false;
+    bool m_pressed = false;
+    bool m_dragging = false;
+    bool m_suppressRelease = false;  // the release that ends a double click
+    QPointF m_grab;                  // press position inside the window
+    bool m_staleMoves = false;
+    bool m_posCorrection = false;
+    QPointF m_lastReported;          // pointer position of the latest pointer event, as Qt gave it
+    QPointF m_reportedPos;           // the reported position the correction applies to
+    QPointF m_actualPos;             // ... and where the pointer really is
+};
+
+}  // namespace pd
